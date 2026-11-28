@@ -9,11 +9,13 @@ import '../services/hardware_bridge.dart';
 class SerialMonitor extends StatefulWidget {
   final HardwareBridge bridge;
   final bool initiallyExpanded;
+  final EdgeInsetsGeometry margin;
 
   const SerialMonitor({
     super.key,
     required this.bridge,
     this.initiallyExpanded = false,
+    this.margin = EdgeInsets.zero,
   });
 
   @override
@@ -99,7 +101,7 @@ class _SerialMonitorState extends State<SerialMonitor> {
     final latestLog = logs.isNotEmpty ? logs.last : null;
 
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 2.0),
+      margin: widget.margin,
       decoration: BoxDecoration(
         color: Colors.white.withOpacity(0.05),
         borderRadius: BorderRadius.circular(20.0),
@@ -135,12 +137,17 @@ class _SerialMonitorState extends State<SerialMonitor> {
                     ),
                   ),
                   const SizedBox(width: 9.0),
-                  const Text(
-                    'Serial Console',
-                    style: TextStyle(
-                      color: Color(0xFFF8FAFC),
-                      fontSize: 13.0,
-                      fontWeight: FontWeight.w600,
+                  const Flexible(
+                    fit: FlexFit.loose,
+                    child: Text(
+                      'Serial Console',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Color(0xFFF8FAFC),
+                        fontSize: 13.0,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 6.0),

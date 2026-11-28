@@ -1,9 +1,13 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voice_assistant_controller/main.dart';
+import 'package:voice_assistant_controller/models/custom_scene.dart';
 import 'package:voice_assistant_controller/services/command_parser.dart';
 import 'package:voice_assistant_controller/services/hardware_bridge.dart';
+import 'package:voice_assistant_controller/services/settings_service.dart';
+import 'package:voice_assistant_controller/services/voice_feedback_service.dart';
 import 'package:voice_assistant_controller/widgets/virtual_arduino_board.dart';
 
 void main() {
@@ -13,6 +17,7 @@ void main() {
     test('Arabic and English voice commands parse accurately', () {
       final res1 = CommandParser.parse('شغل النور');
       expect(res1?.token, 'R1_ON');
+      expect(res1?.resolvedTokens, ['R1_ON']);
 
       final res2 = CommandParser.parse('turn off fan');
       expect(res2?.token, 'R2_OFF');
@@ -24,6 +29,35 @@ void main() {
       expect(res4?.token, 'RGB_CYCLE');
     });
 
+    test('Custom aliases and multi-device scenes parse in EN and Arabic', () {
+      const customScenes = [
+        CustomScene(
+          id: 'scene-1',
+          name: 'Movie Night',
+          triggerPhrases: ['movie mode', 'وضع الفيلم'],
+          tokens: ['R1_OFF', 'R3_ON', 'RGB_BLUE'],
+        ),
+        CustomScene(
+          id: 'alias-1',
+          name: 'Desk Lamp',
+          triggerPhrases: ['desk light'],
+          tokens: ['R1_ON'],
+        ),
+      ];
+
+      final movieEn = CommandParser.parse('start movie mode', customScenes: customScenes);
+      expect(movieEn, isNotNull);
+      expect(movieEn?.category, 'Scene');
+      expect(movieEn?.description, 'Movie Night');
+      expect(movieEn?.resolvedTokens, ['R1_OFF', 'R3_ON', 'RGB_BLUE']);
+
+      final movieAr = CommandParser.parse('شغل وضع الفيلم', customScenes: customScenes);
+      expect(movieAr?.resolvedTokens, ['R1_OFF', 'R3_ON', 'RGB_BLUE']);
+
+      final desk = CommandParser.parse('turn on desk light', customScenes: customScenes);
+      expect(desk?.resolvedTokens, ['R1_ON']);
+    });
+
     test('HardwareBridge state updates correctly on commands', () async {
       final bridge = HardwareBridge();
       expect(bridge.relay2On, isFalse);
@@ -33,6 +67,65 @@ void main() {
 
       await bridge.sendCommand('R2_OFF');
       expect(bridge.relay2On, isFalse);
+    });
+  });
+
+  group('SettingsService & VoiceFeedbackService', () {
+    test('Persists and reloads preferences and custom scenes', () async {
+      SharedPreferences.setMockInitialValues({});
+      final service = SettingsService();
+
+      const scene = CustomScene(
+        id: 's1',
+        name: 'Focus',
+        triggerPhrases: ['focus mode'],
+        tokens: ['R1_ON', 'RGB_WHITE'],
+      );
+
+      await service.saveLocale('en-US');
+      await service.saveBridgeMode(BridgeMode.hardware);
+      await service.saveTransport(HardwareTransport.bluetooth);
+      await service.saveEsp32Endpoint('192.168.1.50', 8080);
+      await service.saveVoiceReplyEnabled(true);
+      await service.saveCustomScenes([scene]);
+
+      final loaded = await service.loadSettings();
+      expect(loaded.locale, 'en-US');
+      expect(loaded.bridgeMode, BridgeMode.hardware);
+      expect(loaded.transport, HardwareTransport.bluetooth);
+      expect(loaded.esp32Ip, '192.168.1.50');
+      expect(loaded.esp32Port, 8080);
+      expect(loaded.voiceReplyEnabled, isTrue);
+      expect(loaded.customScenes.length, 1);
+      expect(loaded.customScenes.first.name, 'Focus');
+      expect(loaded.customScenes.first.tokens, ['R1_ON', 'RGB_WHITE']);
+    });
+
+    test('VoiceFeedbackService formats concise EN and AR confirmation phrases', () {
+      expect(
+        VoiceFeedbackService.buildConfirmationPhrase(['R1_ON'], isArabic: false),
+        'Light on',
+      );
+      expect(
+        VoiceFeedbackService.buildConfirmationPhrase(['R1_ON'], isArabic: true),
+        'تم تشغيل النور',
+      );
+      expect(
+        VoiceFeedbackService.buildConfirmationPhrase(
+          ['R1_OFF', 'R3_ON'],
+          isArabic: false,
+          customLabel: 'Movie Night',
+        ),
+        'Movie Night activated',
+      );
+      expect(
+        VoiceFeedbackService.buildConfirmationPhrase(
+          ['R1_OFF', 'R3_ON'],
+          isArabic: true,
+          customLabel: 'وضع الفيلم',
+        ),
+        'تم تفعيل وضع الفيلم',
+      );
     });
   });
 
@@ -83,19 +176,33 @@ void main() {
     });
   });
 
-  group('Sleek Smart-Home Hub Hero & Voice Orb', () {
-    testWidgets('Renders HVASSI header, Simulation Mode pill, EN/AR toggle, and glowing Voice Orb', (tester) async {
+  group('Sleek Smart-Home Hub 2-Page Flow & Voice Orb', () {
+    testWidgets('Renders Page 1 Hub, navigates to Page 2 Lab & Commands, and keeps Voice Orb anchored', (tester) async {
+      SharedPreferences.setMockInitialValues({});
       await tester.pumpWidget(const VoiceAssistantApp());
+      await tester.pump(const Duration(milliseconds: 100));
 
       expect(find.text('HVASSI'), findsOneWidget);
       expect(find.text('Simulation Mode'), findsOneWidget);
       expect(find.text('EN'), findsOneWidget);
       expect(find.text('AR'), findsOneWidget);
       expect(find.text('Ready'), findsOneWidget);
+      expect(find.text('Light'), findsOneWidget);
 
       final auraFinder = find.byWidgetPredicate(
         (widget) => widget is CustomPaint && widget.painter is SoundWaveAuraPainter,
       );
+      expect(auraFinder, findsOneWidget);
+
+      // Tap the second page indicator dot to switch to Lab & Commands page.
+      await tester.tap(find.byTooltip('Lab & Commands'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+
+      expect(find.text('Scenes & Voice Aliases'), findsOneWidget);
+      expect(find.text('Voice Command Guide'), findsOneWidget);
+      expect(find.text('Serial Console'), findsOneWidget);
+      // Voice orb remains anchored at the bottom on Page 2.
       expect(auraFinder, findsOneWidget);
     });
 

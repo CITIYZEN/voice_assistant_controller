@@ -2,14 +2,20 @@
 import 'package:flutter/material.dart';
 // Imports math library for sine wave calculations in the audio visualizer.
 import 'dart:math' as math;
+// Imports CustomScene model for user-defined voice aliases & scenes.
+import 'models/custom_scene.dart';
 // Imports SpeechService for native speech recognition and streaming.
 import 'services/speech_service.dart';
 // Imports HardwareBridge for state synchronization and serial communication.
 import 'services/hardware_bridge.dart';
-// Imports VirtualArduinoBoard 2x2 glassmorphic Smart-Home Hub grid.
+// Imports SettingsService for persisting preferences and custom scenes locally.
+import 'services/settings_service.dart';
+// Imports VoiceFeedbackService for tactile haptics and optional TTS confirmations.
+import 'services/voice_feedback_service.dart';
+// Imports VirtualArduinoBoard 2x2 glassmorphic Smart-Home Hub grid (Page 1).
 import 'widgets/virtual_arduino_board.dart';
-// Imports SerialMonitor terminal console widget.
-import 'widgets/serial_monitor.dart';
+// Imports AutomationLabPage for Custom Scenes, Command Guide, and Serial Console (Page 2).
+import 'widgets/automation_lab_page.dart';
 
 // Application main entry point executed on startup.
 void main() {
@@ -43,7 +49,7 @@ class VoiceAssistantApp extends StatelessWidget {
   }
 }
 
-// Primary stateful screen matching the Sleek Smart-Home Hub design.
+// Primary stateful screen hosting the Swipeable 2-Page Hub and floating Voice Orb.
 class VoiceAssistantHomeScreen extends StatefulWidget {
   const VoiceAssistantHomeScreen({super.key});
 
@@ -55,6 +61,9 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
     with TickerProviderStateMixin {
   final SpeechService _speechService = SpeechService();
   final HardwareBridge _hardwareBridge = HardwareBridge();
+  final SettingsService _settingsService = SettingsService();
+  final VoiceFeedbackService _feedbackService = VoiceFeedbackService();
+  final PageController _pageController = PageController();
 
   late AnimationController _pulseController;
   late AnimationController _waveformController;
@@ -63,6 +72,8 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
   String _lastDetectedCommand = '';
   int _lastLatencyMs = 0;
   double _soundLevel = 0.0;
+  int _currentPage = 0;
+  List<CustomScene> _customScenes = [];
 
   @override
   void initState() {
@@ -80,7 +91,26 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
 
     _hardwareBridge.addListener(_onBridgeStateChanged);
     _setupSpeechCallbacks();
+    _loadPersistedSettings();
     _speechService.initialize();
+  }
+
+  Future<void> _loadPersistedSettings() async {
+    final settings = await _settingsService.loadSettings();
+    if (!mounted) return;
+
+    await _speechService.setLocale(settings.locale);
+    _hardwareBridge.setMode(settings.bridgeMode);
+    _hardwareBridge.setTransport(settings.transport);
+    _hardwareBridge.setEsp32Ip(settings.esp32Ip, settings.esp32Port);
+    _feedbackService.setVoiceReplyEnabled(settings.voiceReplyEnabled);
+    _speechService.setCustomScenes(settings.customScenes);
+
+    if (mounted) {
+      setState(() {
+        _customScenes = List<CustomScene>.from(settings.customScenes);
+      });
+    }
   }
 
   void _onBridgeStateChanged() {
@@ -98,14 +128,22 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
       }
     };
 
-    _speechService.onCommandDetected = (token, matchedPhrase, latencyMs) {
-      if (mounted) {
-        setState(() {
-          _lastDetectedCommand = '$token · "$matchedPhrase"';
-          _lastLatencyMs = latencyMs;
-        });
-        _hardwareBridge.sendCommand(token);
+    _speechService.onTokensDetected = (tokens, matchedPhrase, description, latencyMs) async {
+      if (!mounted) return;
+      setState(() {
+        _lastDetectedCommand = '${tokens.join(' + ')} · "$matchedPhrase"';
+        _lastLatencyMs = latencyMs;
+      });
+
+      await _feedbackService.triggerHaptic(strong: true);
+      for (final token in tokens) {
+        await _hardwareBridge.sendCommand(token);
       }
+      await _feedbackService.speakConfirmation(
+        tokens,
+        locale: _speechService.currentLocale,
+        customLabel: description,
+      );
     };
 
     _speechService.onStatusChanged = (isListening) {
@@ -132,6 +170,7 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
   @override
   void dispose() {
     _hardwareBridge.removeListener(_onBridgeStateChanged);
+    _pageController.dispose();
     _pulseController.dispose();
     _waveformController.dispose();
     _speechService.dispose();
@@ -139,16 +178,64 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
     super.dispose();
   }
 
-  void _setLanguage(bool arabic) {
+  Future<void> _setLanguage(bool arabic) async {
     final target = arabic ? 'ar-EG' : 'en-US';
     if (_speechService.currentLocale == target) return;
-    _speechService.setLocale(target);
-    setState(() {
-      _liveTranscript = arabic ? 'تحدث الآن باللهجة المصرية...' : 'Speak a command...';
-    });
+    await _speechService.setLocale(target);
+    await _settingsService.saveLocale(target);
+    if (mounted) {
+      setState(() {
+        _liveTranscript = arabic ? 'تحدث الآن باللهجة المصرية...' : 'Speak a command...';
+      });
+    }
   }
 
-  // Opens modal sheet to toggle Simulation Mode vs Hardware Mode and ESP32 settings.
+  Future<void> _runSceneTokens(List<String> tokens, String label) async {
+    await _feedbackService.triggerHaptic();
+    for (final token in tokens) {
+      await _hardwareBridge.sendCommand(token);
+    }
+    if (mounted) {
+      setState(() {
+        _lastDetectedCommand = '${tokens.join(' + ')} · $label';
+      });
+    }
+    await _feedbackService.speakConfirmation(
+      tokens,
+      locale: _speechService.currentLocale,
+      customLabel: label,
+    );
+  }
+
+  Future<void> _saveCustomScene(CustomScene scene) async {
+    final updated = List<CustomScene>.from(_customScenes);
+    final idx = updated.indexWhere((s) => s.id == scene.id);
+    if (idx >= 0) {
+      updated[idx] = scene;
+    } else {
+      updated.add(scene);
+    }
+    _speechService.setCustomScenes(updated);
+    await _settingsService.saveCustomScenes(updated);
+    if (mounted) {
+      setState(() {
+        _customScenes = updated;
+      });
+    }
+  }
+
+  Future<void> _deleteCustomScene(String sceneId) async {
+    final updated = _customScenes.where((s) => s.id != sceneId).toList();
+    _speechService.setCustomScenes(updated);
+    await _settingsService.saveCustomScenes(updated);
+    if (mounted) {
+      setState(() {
+        _customScenes = updated;
+      });
+    }
+  }
+
+  // Opens modal sheet to toggle Simulation/Hardware mode, ESP32 settings, and Voice Reply (TTS).
   void _showModeSettingsDialog() {
     final ipController = TextEditingController(text: _hardwareBridge.esp32IpAddress);
     final portController = TextEditingController(text: _hardwareBridge.esp32Port.toString());
@@ -164,6 +251,7 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
         return StatefulBuilder(
           builder: (context, setSheetState) {
             final isHardware = _hardwareBridge.mode == BridgeMode.hardware;
+            final ttsEnabled = _feedbackService.voiceReplyEnabled;
 
             return Padding(
               padding: EdgeInsets.fromLTRB(
@@ -192,7 +280,7 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text(
-                          'Hardware Bridge Mode',
+                          'Hub Settings',
                           style: TextStyle(
                             color: Color(0xFFF8FAFC),
                             fontSize: 17.0,
@@ -206,14 +294,79 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
                       ],
                     ),
                     const SizedBox(height: 8.0),
+
+                    // Voice Reply (TTS) Toggle Card (OFF by default).
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 10.0),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.05),
+                        borderRadius: BorderRadius.circular(16.0),
+                        border: Border.all(color: Colors.white.withOpacity(0.10)),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8.0),
+                            decoration: BoxDecoration(
+                              color: (ttsEnabled
+                                      ? const Color(0xFF5CE1E6)
+                                      : const Color(0xFF64748B))
+                                  .withOpacity(0.18),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              ttsEnabled ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+                              color: ttsEnabled
+                                  ? const Color(0xFF5CE1E6)
+                                  : const Color(0xFF94A3B8),
+                              size: 18.0,
+                            ),
+                          ),
+                          const SizedBox(width: 12.0),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Voice Reply (TTS)',
+                                  style: TextStyle(
+                                    color: Color(0xFFF8FAFC),
+                                    fontSize: 14.0,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                SizedBox(height: 2.0),
+                                Text(
+                                  'Speak short confirmations in AR/EN after commands',
+                                  style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch.adaptive(
+                            value: ttsEnabled,
+                            activeColor: const Color(0xFF5CE1E6),
+                            onChanged: (val) async {
+                              _feedbackService.setVoiceReplyEnabled(val);
+                              await _settingsService.saveVoiceReplyEnabled(val);
+                              setSheetState(() {});
+                              setState(() {});
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 12.0),
                     _buildModeOptionCard(
                       title: 'Simulation Mode',
                       subtitle: 'No physical hardware required, instant virtual response',
                       icon: Icons.memory_rounded,
                       accentColor: const Color(0xFF38BDF8),
                       selected: _hardwareBridge.mode == BridgeMode.simulation,
-                      onTap: () {
+                      onTap: () async {
                         _hardwareBridge.setMode(BridgeMode.simulation);
+                        await _settingsService.saveBridgeMode(BridgeMode.simulation);
                         setSheetState(() {});
                         setState(() {});
                       },
@@ -225,8 +378,9 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
                       icon: Icons.router_rounded,
                       accentColor: const Color(0xFF10B981),
                       selected: isHardware,
-                      onTap: () {
+                      onTap: () async {
                         _hardwareBridge.setMode(BridgeMode.hardware);
+                        await _settingsService.saveBridgeMode(BridgeMode.hardware);
                         setSheetState(() {});
                         setState(() {});
                       },
@@ -249,8 +403,9 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
                               label: 'Wi-Fi HTTP',
                               icon: Icons.wifi,
                               selected: _hardwareBridge.transport == HardwareTransport.wifiHttp,
-                              onTap: () {
+                              onTap: () async {
                                 _hardwareBridge.setTransport(HardwareTransport.wifiHttp);
+                                await _settingsService.saveTransport(HardwareTransport.wifiHttp);
                                 setSheetState(() {});
                               },
                             ),
@@ -261,8 +416,9 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
                               label: 'Bluetooth HC-05',
                               icon: Icons.bluetooth,
                               selected: _hardwareBridge.transport == HardwareTransport.bluetooth,
-                              onTap: () {
+                              onTap: () async {
                                 _hardwareBridge.setTransport(HardwareTransport.bluetooth);
+                                await _settingsService.saveTransport(HardwareTransport.bluetooth);
                                 setSheetState(() {});
                               },
                             ),
@@ -336,13 +492,17 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
                             borderRadius: BorderRadius.circular(16.0),
                           ),
                         ),
-                        onPressed: () {
+                        onPressed: () async {
                           if (_hardwareBridge.mode == BridgeMode.hardware &&
                               _hardwareBridge.transport == HardwareTransport.wifiHttp) {
                             final parsedPort = int.tryParse(portController.text.trim()) ?? 80;
                             _hardwareBridge.setEsp32Ip(ipController.text, parsedPort);
+                            await _settingsService.saveEsp32Endpoint(
+                              ipController.text,
+                              parsedPort,
+                            );
                           }
-                          Navigator.pop(context);
+                          if (context.mounted) Navigator.pop(context);
                         },
                         child: const Text('Save & Apply', style: TextStyle(fontWeight: FontWeight.w700)),
                       ),
@@ -354,95 +514,6 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
           },
         );
       },
-    );
-  }
-
-  // Opens the Serial Monitor & Quick Scenes in a sleek glass bottom sheet.
-  void _showConsoleSheet() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF171B26),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24.0)),
-      ),
-      builder: (context) {
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16.0, 12.0, 16.0, 20.0),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 40.0,
-                height: 4.0,
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.18),
-                  borderRadius: BorderRadius.circular(2.0),
-                ),
-              ),
-              const SizedBox(height: 14.0),
-              Row(
-                children: [
-                  Expanded(
-                    child: _buildSheetSceneButton(
-                      label: 'All On',
-                      icon: Icons.wb_sunny_rounded,
-                      accent: const Color(0xFF34D399),
-                      onTap: () => _hardwareBridge.sendCommand('ALL_ON'),
-                    ),
-                  ),
-                  const SizedBox(width: 10.0),
-                  Expanded(
-                    child: _buildSheetSceneButton(
-                      label: 'All Off',
-                      icon: Icons.nightlight_round,
-                      accent: const Color(0xFFA78BFA),
-                      onTap: () => _hardwareBridge.sendCommand('ALL_OFF'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12.0),
-              SerialMonitor(bridge: _hardwareBridge, initiallyExpanded: true),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildSheetSceneButton({
-    required String label,
-    required IconData icon,
-    required Color accent,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14.0),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 11.0),
-        decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.06),
-          borderRadius: BorderRadius.circular(14.0),
-          border: Border.all(color: Colors.white.withOpacity(0.10)),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 16.0, color: accent),
-            const SizedBox(width: 7.0),
-            Text(
-              label,
-              style: const TextStyle(
-                color: Color(0xFFF8FAFC),
-                fontSize: 13.0,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -557,7 +628,6 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
     return Scaffold(
       body: Stack(
         children: [
-          // Soft slate ambient gradient matching the Sleek Smart-Home Hub aesthetic.
           const Positioned.fill(
             child: DecoratedBox(
               decoration: BoxDecoration(
@@ -574,7 +644,6 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
             ),
           ),
 
-          // Centered phone-proportioned container so desktop browsers also display the sleek mobile hub cleanly.
           SafeArea(
             child: Center(
               child: ConstrainedBox(
@@ -582,26 +651,51 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
                 child: Column(
                   children: [
                     // -------------------------------------------------------------
-                    // HEADER: "HVASSI" + "Simulation Mode" + "EN | AR" + Latency pill
+                    // HEADER: "HVASSI" + "Simulation Mode" + "EN | AR" + Latency
                     // -------------------------------------------------------------
                     _buildTopHeader(isArabic),
 
                     // -------------------------------------------------------------
-                    // CENTER 2x2 GLASSMORPHIC APPLIANCE GRID
+                    // SWIPEABLE 2-PAGE HUB:
+                    //   Page 0: Clean 2x2 Glassmorphic Appliance Grid
+                    //   Page 1: Custom Scenes, Voice Command Guide & Serial Console
                     // -------------------------------------------------------------
                     Expanded(
-                      child: SingleChildScrollView(
+                      child: PageView(
+                        controller: _pageController,
                         physics: const BouncingScrollPhysics(),
-                        padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 8.0),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const SizedBox(height: 8.0),
-                            VirtualArduinoBoard(bridge: _hardwareBridge),
-                          ],
-                        ),
+                        onPageChanged: (index) {
+                          setState(() {
+                            _currentPage = index;
+                          });
+                        },
+                        children: [
+                          SingleChildScrollView(
+                            physics: const BouncingScrollPhysics(),
+                            padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 8.0),
+                            child: Column(
+                              children: [
+                                const SizedBox(height: 6.0),
+                                VirtualArduinoBoard(
+                                  bridge: _hardwareBridge,
+                                  onInteraction: () => _feedbackService.triggerHaptic(),
+                                ),
+                              ],
+                            ),
+                          ),
+                          AutomationLabPage(
+                            bridge: _hardwareBridge,
+                            customScenes: _customScenes,
+                            onSaveScene: _saveCustomScene,
+                            onDeleteScene: _deleteCustomScene,
+                            onRunTokens: _runSceneTokens,
+                          ),
+                        ],
                       ),
                     ),
+
+                    // Subtle 2-dot page indicator (tappable for desktop mouse users too).
+                    _buildPageIndicator(),
 
                     // -------------------------------------------------------------
                     // BOTTOM FLOATING GLOWING VOICE ORB + WAVEFORM + TRANSCRIPT
@@ -613,6 +707,45 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildPageIndicator() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4.0, bottom: 2.0),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          _buildPageDot(0, 'Home'),
+          const SizedBox(width: 8.0),
+          _buildPageDot(1, 'Lab & Commands'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPageDot(int index, String tooltip) {
+    final active = _currentPage == index;
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        onTap: () {
+          _pageController.animateToPage(
+            index,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          );
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          width: active ? 20.0 : 7.0,
+          height: 7.0,
+          decoration: BoxDecoration(
+            color: active ? const Color(0xFF5CE1E6) : Colors.white.withOpacity(0.22),
+            borderRadius: BorderRadius.circular(999.0),
+          ),
+        ),
       ),
     );
   }
@@ -644,7 +777,6 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        // Mode Pill ("Simulation Mode" / "Hardware Mode").
                         InkWell(
                           onTap: _showModeSettingsDialog,
                           borderRadius: BorderRadius.circular(999.0),
@@ -666,7 +798,6 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
                           ),
                         ),
                         const SizedBox(width: 6.0),
-                        // Segmented EN | AR Language Pill.
                         Container(
                           padding: const EdgeInsets.all(2.5),
                           decoration: BoxDecoration(
@@ -689,38 +820,36 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
               ),
             ],
           ),
-          const SizedBox(height: 10.0),
-          // Second row: subtle Console/Scenes trigger on left + sleek latency pill on right.
+          const SizedBox(height: 8.0),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              InkWell(
-                onTap: _showConsoleSheet,
-                borderRadius: BorderRadius.circular(999.0),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 4.5),
+              if (_feedbackService.voiceReplyEnabled) ...[
+                Container(
+                  margin: const EdgeInsets.only(right: 6.0),
+                  padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.04),
+                    color: const Color(0xFF5CE1E6).withOpacity(0.10),
                     borderRadius: BorderRadius.circular(999.0),
-                    border: Border.all(color: Colors.white.withOpacity(0.12)),
+                    border: Border.all(color: const Color(0xFF5CE1E6).withOpacity(0.35)),
                   ),
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.terminal_rounded, size: 12.5, color: Color(0xFF94A3B8)),
-                      SizedBox(width: 5.0),
+                      Icon(Icons.volume_up_rounded, size: 12.0, color: Color(0xFF5CE1E6)),
+                      SizedBox(width: 4.0),
                       Text(
-                        'Console',
+                        'TTS',
                         style: TextStyle(
-                          color: Color(0xFF94A3B8),
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w500,
+                          color: Color(0xFFCBD5E1),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ],
                   ),
                 ),
-              ),
+              ],
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 11.0, vertical: 4.5),
                 decoration: BoxDecoration(
@@ -790,10 +919,9 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
     );
   }
 
-  // Builds the floating cyan-to-violet glowing Voice Orb with horizontal waveforms and transcript.
   Widget _buildBottomVoiceHero(bool isListening, bool isArabic) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16.0, 6.0, 16.0, 18.0),
+      padding: const EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 16.0),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -819,21 +947,17 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
             ),
 
           SizedBox(
-            height: 120.0,
+            height: 116.0,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                // Left delicate horizontal audio waveform mirroring the mockup.
                 Expanded(
                   child: Align(
                     alignment: Alignment.centerRight,
                     child: _buildSideWaveform(isListening, reverse: true),
                   ),
                 ),
-
                 const SizedBox(width: 8.0),
-
-                // Centered Glowing Cyan-to-Violet Voice Orb.
                 GestureDetector(
                   onTap: () => _speechService.toggleListening(),
                   child: AnimatedBuilder(
@@ -878,9 +1002,9 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
                               ),
                             ],
                           ),
-                          child: Center(
+                          child: const Center(
                             child: Icon(
-                              isListening ? Icons.mic_rounded : Icons.mic_rounded,
+                              Icons.mic_rounded,
                               color: Colors.white,
                               size: 36.0,
                             ),
@@ -890,10 +1014,7 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
                     },
                   ),
                 ),
-
                 const SizedBox(width: 12.0),
-
-                // Right Transcript Caption (e.g., "Turn on the light") directly beside the orb.
                 Expanded(
                   child: Text(
                     _liveTranscript,

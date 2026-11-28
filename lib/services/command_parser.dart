@@ -1,81 +1,82 @@
+import '../models/custom_scene.dart';
+
 // Data model encapsulating the parsed command details and metadata.
 class CommandResult {
-  // Serial command token sent to Arduino or ESP32 (e.g., 'R1_ON', 'RGB_RED').
+  // Primary serial command token sent to Arduino or ESP32 (e.g., 'R1_ON', 'RGB_RED').
   final String token;
+
+  // Ordered list of tokens to execute (1 token for built-ins/aliases, 1+ for custom scenes).
+  final List<String> tokens;
 
   // Spoken phrase that triggered this command detection.
   final String matchedPhrase;
 
-  // Human-readable English description of the executed action.
+  // Human-readable description of the executed action or scene.
   final String description;
 
-  // Category of the device affected (e.g., 'Relay', 'RGB', 'Master').
+  // Category of the device affected (e.g., 'Relay', 'RGB', 'Master', 'Scene').
   final String category;
 
   // Constructor initializing all required fields for a command result.
   const CommandResult({
-    // Sets the token property.
     required this.token,
-    // Sets the matched phrase property.
+    List<String>? tokens,
     required this.matchedPhrase,
-    // Sets the description property.
     required this.description,
-    // Sets the category property.
     required this.category,
+  }) : tokens = tokens ?? const [];
+
+  // Resolved non-empty token list ensuring single-token callers always have [token].
+  List<String> get resolvedTokens => tokens.isNotEmpty ? tokens : [token];
+}
+
+// Read-only metadata item exposed to the UI Voice Command Guide.
+class CommandGuideItem {
+  final String token;
+  final String description;
+  final String category;
+  final List<String> englishPhrases;
+  final List<String> arabicPhrases;
+
+  const CommandGuideItem({
+    required this.token,
+    required this.description,
+    required this.category,
+    required this.englishPhrases,
+    required this.arabicPhrases,
   });
 }
 
 // Internal representation of a voice command rule mapping keywords to tokens.
 class _VoiceCommandRule {
-  // Serial token to be transmitted to the hardware.
   final String token;
-
-  // Friendly description of the command function.
   final String description;
-
-  // Functional category of the command.
   final String category;
-
-  // List of English and Franco-Arabic (Arabizi) trigger phrases.
   final List<String> englishPhrases;
-
-  // List of Egyptian Arabic trigger phrases.
   final List<String> arabicPhrases;
 
-  // Constructor for the voice command rule definition.
   const _VoiceCommandRule({
-    // Sets the token.
     required this.token,
-    // Sets the description.
     required this.description,
-    // Sets the category.
     required this.category,
-    // Sets the English and Franco phrases.
     required this.englishPhrases,
-    // Sets the Arabic phrases.
     required this.arabicPhrases,
   });
 }
 
 // CommandParser maps spoken English, Egyptian Arabic, and Franco-Arabic inputs to Arduino Serial tokens.
 class CommandParser {
-  // Comprehensive list of smart home voice command rules structured by priority:
   // Priority 1: SECTION C (Master Controls)
   // Priority 2: SECTION B (RGB LED Mood Lighting)
   // Priority 3: SECTION A (Relay Appliances)
   static const List<_VoiceCommandRule> _rules = [
     // -------------------------------------------------------------
     // PRIORITY 1 - SECTION C: MASTER CONTROLS
-    // Evaluated first so full-system phrases take precedence over individual relays.
     // -------------------------------------------------------------
     _VoiceCommandRule(
-      // Token turning on all smart home appliances simultaneously.
       token: 'ALL_ON',
-      // Friendly description of master turn on.
       description: 'Master Control: Turn All Devices ON',
-      // Category identifier.
       category: 'Master',
-      // Spoken English and Franco-Arabic phrases for master ON.
       englishPhrases: [
         'turn everything on',
         'turn all on',
@@ -83,7 +84,6 @@ class CommandParser {
         'all on',
         'everything on',
         'turn on everything',
-        // Franco-Arabic (Arabizi) variants:
         'shaghal kol haga',
         'shaghal kol 7aga',
         'eftah kol haga',
@@ -95,7 +95,6 @@ class CommandParser {
         'kollo on',
         'kolo on',
       ],
-      // Spoken Egyptian Arabic phrases for master ON (normalized forms).
       arabicPhrases: [
         'شغل كل حاجه',
         'افتح كل حاجه',
@@ -107,13 +106,9 @@ class CommandParser {
       ],
     ),
     _VoiceCommandRule(
-      // Token turning off all smart home appliances simultaneously.
       token: 'ALL_OFF',
-      // Friendly description of master turn off.
       description: 'Master Control: Turn All Devices OFF (Goodnight)',
-      // Category identifier.
       category: 'Master',
-      // Spoken English and Franco-Arabic phrases for master OFF.
       englishPhrases: [
         'turn everything off',
         'turn all off',
@@ -124,7 +119,6 @@ class CommandParser {
         'goodnight',
         'good night',
         'sleep mode',
-        // Franco-Arabic (Arabizi) variants:
         'itfi kol haga',
         'itfi kol 7aga',
         'etfi kol haga',
@@ -142,7 +136,6 @@ class CommandParser {
         'tesbah ala kheir',
         'tisba7 3la 5air',
       ],
-      // Spoken Egyptian Arabic phrases for master OFF (normalized forms).
       arabicPhrases: [
         'اطفي كل حاجه',
         'اقفل كل حاجه',
@@ -160,18 +153,11 @@ class CommandParser {
 
     // -------------------------------------------------------------
     // PRIORITY 2 - SECTION B: RGB LED MOOD LIGHTING CONTROLS
-    // Evaluated second so specific lighting requests (e.g., 'اطفي النور الملون')
-    // never mistakenly trigger Relay 1 ('اطفي النور').
     // -------------------------------------------------------------
-    // RGB Red Color
     _VoiceCommandRule(
-      // Token to illuminate RGB LED in solid Red.
       token: 'RGB_RED',
-      // Friendly description of RGB Red.
       description: 'RGB LED: Red Mood Lighting',
-      // Category identifier.
       category: 'RGB',
-      // Spoken English and Franco-Arabic phrases for Red.
       englishPhrases: [
         'turn on the red light',
         'turn on red light',
@@ -181,7 +167,6 @@ class CommandParser {
         'make it red',
         'set red',
         'red led',
-        // Franco-Arabic variants:
         'noor ahmar',
         'noor a7mar',
         'lawn ahmar',
@@ -189,7 +174,6 @@ class CommandParser {
         'eftah el ahmar',
         'iftah el ahmar',
       ],
-      // Spoken Egyptian Arabic phrases for Red (normalized).
       arabicPhrases: [
         'شغل النور الاحمر',
         'افتح النور الاحمر',
@@ -202,15 +186,10 @@ class CommandParser {
         'نور احمر هادي',
       ],
     ),
-    // RGB Green Color
     _VoiceCommandRule(
-      // Token to illuminate RGB LED in solid Green.
       token: 'RGB_GREEN',
-      // Friendly description of RGB Green.
       description: 'RGB LED: Green Mood Lighting',
-      // Category identifier.
       category: 'RGB',
-      // Spoken English and Franco-Arabic phrases for Green.
       englishPhrases: [
         'turn on the green light',
         'turn on green light',
@@ -220,7 +199,6 @@ class CommandParser {
         'make it green',
         'set green',
         'green led',
-        // Franco-Arabic variants:
         'noor akhdar',
         'noor a5dar',
         'lawn akhdar',
@@ -228,7 +206,6 @@ class CommandParser {
         'eftah el akhdar',
         'iftah el akhdar',
       ],
-      // Spoken Egyptian Arabic phrases for Green (normalized).
       arabicPhrases: [
         'شغل النور الاخضر',
         'افتح النور الاخضر',
@@ -240,15 +217,10 @@ class CommandParser {
         'اضاءه خضرا',
       ],
     ),
-    // RGB Blue Color
     _VoiceCommandRule(
-      // Token to illuminate RGB LED in solid Blue.
       token: 'RGB_BLUE',
-      // Friendly description of RGB Blue.
       description: 'RGB LED: Blue Mood Lighting',
-      // Category identifier.
       category: 'RGB',
-      // Spoken English and Franco-Arabic phrases for Blue.
       englishPhrases: [
         'turn on the blue light',
         'turn on blue light',
@@ -258,7 +230,6 @@ class CommandParser {
         'make it blue',
         'set blue',
         'blue led',
-        // Franco-Arabic variants:
         'noor azraq',
         'noor azra2',
         'noor azrak',
@@ -267,7 +238,6 @@ class CommandParser {
         'eftah el azraq',
         'iftah el azraq',
       ],
-      // Spoken Egyptian Arabic phrases for Blue (normalized).
       arabicPhrases: [
         'شغل النور الازرق',
         'افتح النور الازرق',
@@ -279,15 +249,10 @@ class CommandParser {
         'اضاءه زرقا',
       ],
     ),
-    // RGB White Color
     _VoiceCommandRule(
-      // Token to illuminate RGB LED in solid White.
       token: 'RGB_WHITE',
-      // Friendly description of RGB White.
       description: 'RGB LED: White Ambient Lighting',
-      // Category identifier.
       category: 'RGB',
-      // Spoken English and Franco-Arabic phrases for White.
       englishPhrases: [
         'turn on the white light',
         'turn on white light',
@@ -297,14 +262,12 @@ class CommandParser {
         'make it white',
         'set white',
         'white led',
-        // Franco-Arabic variants:
         'noor abyad',
         'lawn abyad',
         'shaghal el abyad',
         'eftah el abyad',
         'iftah el abyad',
       ],
-      // Spoken Egyptian Arabic phrases for White (normalized).
       arabicPhrases: [
         'شغل النور الابيض',
         'افتح النور الابيض',
@@ -316,15 +279,10 @@ class CommandParser {
         'اضاءه بيضا',
       ],
     ),
-    // RGB Party Mode / Color Cycle
     _VoiceCommandRule(
-      // Token to activate continuous dynamic color rainbow cycling.
       token: 'RGB_CYCLE',
-      // Friendly description of RGB Party Mode.
       description: 'RGB LED: Party Mode (Dynamic Rainbow Cycle)',
-      // Category identifier.
       category: 'RGB',
-      // Spoken English and Franco-Arabic phrases for Party Mode.
       englishPhrases: [
         'party mode',
         'color cycle',
@@ -332,14 +290,12 @@ class CommandParser {
         'party lights',
         'cycle colors',
         'disco mode',
-        // Franco-Arabic variants:
         'mode el hafleh',
         'shaghal el hafleh',
         'alwan motaghayerah',
         'alwan motaghaira',
         'shaghal el disco',
       ],
-      // Spoken Egyptian Arabic phrases for Party Mode (corrected and normalized).
       arabicPhrases: [
         'وضع الحفله',
         'الوان متغيره',
@@ -351,22 +307,16 @@ class CommandParser {
         'شغل الديسكو',
       ],
     ),
-    // RGB Turn Off
     _VoiceCommandRule(
-      // Token to extinguish RGB LED.
       token: 'RGB_OFF',
-      // Friendly description of RGB OFF.
       description: 'RGB LED: Turn Off Mood Lighting',
-      // Category identifier.
       category: 'RGB',
-      // Spoken English and Franco-Arabic phrases for turning off RGB.
       englishPhrases: [
         'turn off rgb',
         'rgb off',
         'turn off mood light',
         'turn off led',
         'turn off colors',
-        // Franco-Arabic variants:
         'itfi el led',
         'etfi el led',
         'eqfel el led',
@@ -379,7 +329,6 @@ class CommandParser {
         'itfi el noor el melawen',
         'etfi el noor el melawen',
       ],
-      // Spoken Egyptian Arabic phrases for turning off RGB (normalized).
       arabicPhrases: [
         'اطفي النور الملون',
         'اقفل النور الملون',
@@ -394,19 +343,12 @@ class CommandParser {
 
     // -------------------------------------------------------------
     // PRIORITY 3 - SECTION A: RELAY APPLIANCES (Light, Fan, Plug/TV)
-    // Evaluated third so specific RGB and master commands are processed beforehand.
     // -------------------------------------------------------------
-    // Relay 1: Light (Pin D7) - ON
     _VoiceCommandRule(
-      // Token to energize Relay 1.
       token: 'R1_ON',
-      // Description of Relay 1 ON state.
       description: 'Relay 1 ON: Living Room Light (Pin D7)',
-      // Category identifier.
       category: 'Relay',
-      // Spoken English and Franco-Arabic phrases for turning on the light.
       englishPhrases: [
-        // English:
         'turn on the light',
         'turn on light',
         'light on',
@@ -414,7 +356,6 @@ class CommandParser {
         'turn light on',
         'switch on light',
         'turn on room light',
-        // Franco-Arabic (Arabizi) - Exact phrases reported by user:
         'iftah enoor',
         'iftah el noor',
         'iftah elnoor',
@@ -436,7 +377,6 @@ class CommandParser {
         'el noor on',
         'enoor on',
       ],
-      // Spoken Egyptian Arabic phrases for turning on the light (normalized).
       arabicPhrases: [
         'شغل نور الاوضه',
         'نور الاوضه',
@@ -450,17 +390,11 @@ class CommandParser {
         'افتح اللمبه',
       ],
     ),
-    // Relay 1: Light (Pin D7) - OFF
     _VoiceCommandRule(
-      // Token to de-energize Relay 1.
       token: 'R1_OFF',
-      // Description of Relay 1 OFF state.
       description: 'Relay 1 OFF: Living Room Light (Pin D7)',
-      // Category identifier.
       category: 'Relay',
-      // Spoken English and Franco-Arabic phrases for turning off the light.
       englishPhrases: [
-        // English:
         'turn off the light',
         'turn off light',
         'light off',
@@ -468,7 +402,6 @@ class CommandParser {
         'turn light off',
         'switch off light',
         'turn off room light',
-        // Franco-Arabic (Arabizi):
         'itfi enoor',
         'itfi el noor',
         'itfi elnoor',
@@ -489,7 +422,6 @@ class CommandParser {
         'el noor off',
         'enoor off',
       ],
-      // Spoken Egyptian Arabic phrases for turning off the light (normalized).
       arabicPhrases: [
         'اطفي نور الاوضه',
         'اقفل نور الاوضه',
@@ -503,16 +435,10 @@ class CommandParser {
         'اقفل اللمبه',
       ],
     ),
-
-    // Relay 2: Fan (Pin D8) - ON
     _VoiceCommandRule(
-      // Token to energize Relay 2.
       token: 'R2_ON',
-      // Description of Relay 2 ON state.
       description: 'Relay 2 ON: Cooling Fan (Pin D8)',
-      // Category identifier.
       category: 'Relay',
-      // Spoken English and Franco-Arabic phrases for turning on the fan.
       englishPhrases: [
         'turn on the fan',
         'turn on fan',
@@ -520,7 +446,6 @@ class CommandParser {
         'turn fan on',
         'start fan',
         'switch on fan',
-        // Franco-Arabic (Arabizi):
         'shaghal el marwaha',
         'shaghal elmarwaha',
         'sha8al el marwaha',
@@ -531,7 +456,6 @@ class CommandParser {
         'marwaha on',
         'el marwaha on',
       ],
-      // Spoken Egyptian Arabic phrases for turning on the fan (normalized).
       arabicPhrases: [
         'شغل المروحه',
         'افتح المروحه',
@@ -540,15 +464,10 @@ class CommandParser {
         'مروحه اون',
       ],
     ),
-    // Relay 2: Fan (Pin D8) - OFF
     _VoiceCommandRule(
-      // Token to de-energize Relay 2.
       token: 'R2_OFF',
-      // Description of Relay 2 OFF state.
       description: 'Relay 2 OFF: Cooling Fan (Pin D8)',
-      // Category identifier.
       category: 'Relay',
-      // Spoken English and Franco-Arabic phrases for turning off the fan.
       englishPhrases: [
         'turn off the fan',
         'turn off fan',
@@ -556,7 +475,6 @@ class CommandParser {
         'turn fan off',
         'stop fan',
         'switch off fan',
-        // Franco-Arabic (Arabizi):
         'itfi el marwaha',
         'etfi el marwaha',
         'itfi elmarwaha',
@@ -568,7 +486,6 @@ class CommandParser {
         'marwaha off',
         'el marwaha off',
       ],
-      // Spoken Egyptian Arabic phrases for turning off the fan (normalized).
       arabicPhrases: [
         'اطفي المروحه',
         'اقفل المروحه',
@@ -577,16 +494,10 @@ class CommandParser {
         'مروحه اوف',
       ],
     ),
-
-    // Relay 3: Plug / TV (Pin D9) - ON
     _VoiceCommandRule(
-      // Token to energize Relay 3.
       token: 'R3_ON',
-      // Description of Relay 3 ON state.
       description: 'Relay 3 ON: Smart Plug / TV (Pin D9)',
-      // Category identifier.
       category: 'Relay',
-      // Spoken English and Franco-Arabic phrases for turning on the TV/plug.
       englishPhrases: [
         'turn on the tv',
         'turn on tv',
@@ -597,7 +508,6 @@ class CommandParser {
         'turn on the plug',
         'switch on tv',
         'turn on socket',
-        // Franco-Arabic (Arabizi):
         'shaghal el tv',
         'eftah el tv',
         'iftah el tv',
@@ -612,7 +522,6 @@ class CommandParser {
         'eftah el shasha',
         'iftah el shasha',
       ],
-      // Spoken Egyptian Arabic phrases for turning on the TV/plug (normalized).
       arabicPhrases: [
         'شغل التلفزيون',
         'افتح التلفزيون',
@@ -625,15 +534,10 @@ class CommandParser {
         'ولع التلفزيون',
       ],
     ),
-    // Relay 3: Plug / TV (Pin D9) - OFF
     _VoiceCommandRule(
-      // Token to de-energize Relay 3.
       token: 'R3_OFF',
-      // Description of Relay 3 OFF state.
       description: 'Relay 3 OFF: Smart Plug / TV (Pin D9)',
-      // Category identifier.
       category: 'Relay',
-      // Spoken English and Franco-Arabic phrases for turning off the TV/plug.
       englishPhrases: [
         'turn off the tv',
         'turn off tv',
@@ -644,7 +548,6 @@ class CommandParser {
         'turn off the plug',
         'switch off tv',
         'turn off socket',
-        // Franco-Arabic (Arabizi):
         'itfi el tv',
         'etfi el tv',
         'eqfel el tv',
@@ -660,7 +563,6 @@ class CommandParser {
         'etfi el shasha',
         'eqfel el shasha',
       ],
-      // Spoken Egyptian Arabic phrases for turning off the TV/plug (normalized).
       arabicPhrases: [
         'اطفي التلفزيون',
         'اقفل التلفزيون',
@@ -675,60 +577,75 @@ class CommandParser {
     ),
   ];
 
+  // Exposes built-in voice rules to the UI Command Guide without duplicating phrase lists.
+  static List<CommandGuideItem> get builtInGuideItems => _rules
+      .map(
+        (r) => CommandGuideItem(
+          token: r.token,
+          description: r.description,
+          category: r.category,
+          englishPhrases: r.englishPhrases,
+          arabicPhrases: r.arabicPhrases,
+        ),
+      )
+      .toList(growable: false);
+
   // Normalizes Arabic text by unifying alefs, tah marbuta, and removing tashkeel / diacritics.
   static String normalizeArabic(String text) {
-    // Stores intermediate processed string.
     var normalized = text;
-
-    // Normalizes various forms of Alef (أ, إ, آ, ٱ) into a simple bare Alef (ا).
     normalized = normalized.replaceAll(RegExp(r'[أإآٱ]'), 'ا');
-
-    // Normalizes Teh Marbuta (ة) into Heh (ه) to handle dialect phonetic variations.
     normalized = normalized.replaceAll(RegExp(r'ة'), 'ه');
-
-    // Normalizes Alef Maksura (ى) into Yeh (ي).
     normalized = normalized.replaceAll(RegExp(r'ى'), 'ي');
-
-    // Removes Arabic diacritics and Tashkeel marks (Fatha, Damma, Kasra, Sukun, Tanween, Shadda).
     normalized = normalized.replaceAll(RegExp(r'[\u064B-\u065F\u0670]'), '');
-
-    // Removes Tatweel / Kashida elongation character (ـ).
     normalized = normalized.replaceAll(RegExp(r'\u0640'), '');
-
-    // Normalizes punctuation and multiple consecutive whitespace characters into a single space.
     normalized = normalized.replaceAll(RegExp(r'\s+'), ' ').trim();
-
-    // Returns the clean normalized Arabic string.
     return normalized;
   }
 
   // Pre-processes input transcript by converting English to lowercase and normalizing Arabic.
   static String preprocessTranscript(String transcript) {
-    // Converts text to lowercase for case-insensitive English matching.
     var processed = transcript.toLowerCase();
-    // Normalizes any Arabic characters contained in the utterance.
     processed = normalizeArabic(processed);
-    // Returns the sanitized transcript.
     return processed;
   }
 
-  // Parses spoken transcript instantaneously into a matching CommandResult, or null if no command recognized.
-  static CommandResult? parse(String rawTranscript) {
-    // Ignores empty or whitespace-only inputs.
+  // Parses spoken transcript into a matching CommandResult (checking user custom scenes first).
+  static CommandResult? parse(
+    String rawTranscript, {
+    List<CustomScene> customScenes = const [],
+  }) {
     if (rawTranscript.trim().isEmpty) return null;
 
-    // Sanitizes and normalizes the input transcript string.
     final sanitizedInput = preprocessTranscript(rawTranscript);
 
-    // Iterates through all defined voice command rules in priority sequence:
-    // Section C (Master Controls) -> Section B (RGB LED) -> Section A (Relay Appliances).
+    // Priority 0: User-defined custom aliases and multi-device scenes.
+    // Sort phrases longest-first per scene to avoid short partial overrides.
+    for (final scene in customScenes) {
+      if (scene.tokens.isEmpty) continue;
+      final sortedPhrases = List<String>.from(scene.triggerPhrases)
+        ..sort((a, b) => b.length.compareTo(a.length));
+      for (final phrase in sortedPhrases) {
+        final target = preprocessTranscript(phrase);
+        if (target.isNotEmpty && sanitizedInput.contains(target)) {
+          return CommandResult(
+            token: scene.tokens.first,
+            tokens: List<String>.from(scene.tokens),
+            matchedPhrase: phrase,
+            description: scene.name,
+            category: 'Scene',
+          );
+        }
+      }
+    }
+
+    // Priority 1..3: Built-in Master -> RGB -> Relay rules.
     for (final rule in _rules) {
-      // 1. Checks matching against English & Franco-Arabic command trigger phrases.
       for (final englishPhrase in rule.englishPhrases) {
         final target = englishPhrase.toLowerCase().trim();
         if (sanitizedInput.contains(target)) {
           return CommandResult(
             token: rule.token,
+            tokens: [rule.token],
             matchedPhrase: englishPhrase,
             description: rule.description,
             category: rule.category,
@@ -736,12 +653,12 @@ class CommandParser {
         }
       }
 
-      // 2. Checks matching against Egyptian Arabic command trigger phrases.
       for (final arabicPhrase in rule.arabicPhrases) {
         final target = normalizeArabic(arabicPhrase);
         if (sanitizedInput.contains(target)) {
           return CommandResult(
             token: rule.token,
+            tokens: [rule.token],
             matchedPhrase: arabicPhrase,
             description: rule.description,
             category: rule.category,
@@ -750,7 +667,6 @@ class CommandParser {
       }
     }
 
-    // Returns null if no defined rule matched the spoken transcript.
     return null;
   }
 }

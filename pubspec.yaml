@@ -29,6 +29,8 @@ dependencies:
 
   # Standard iOS/Android Cupertino icons for clean interface iconography.
   cupertino_icons: ^1.0.8
+  shared_preferences: ^2.5.6
+  flutter_tts: ^4.2.5
 
   # Bluetooth Classic SPP library for Arduino HC-05 communication (Uncomment for Phase 2 hardware build).
   # flutter_bluetooth_serial: ^0.4.0

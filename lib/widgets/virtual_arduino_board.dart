@@ -8,10 +8,12 @@ import '../services/hardware_bridge.dart';
 // VirtualArduinoBoard renders the pure 2x2 glassmorphic Smart-Home Hub grid matching the Sleek Smart-Home Hub design.
 class VirtualArduinoBoard extends StatefulWidget {
   final HardwareBridge bridge;
+  final VoidCallback? onInteraction;
 
   const VirtualArduinoBoard({
     super.key,
     required this.bridge,
+    this.onInteraction,
   });
 
   @override
@@ -175,6 +177,7 @@ class _VirtualArduinoBoardState extends State<VirtualArduinoBoard> with TickerPr
     final isSelected = widget.bridge.rgbMode == mode;
     return InkWell(
       onTap: () {
+        widget.onInteraction?.call();
         widget.bridge.setRgb(mode);
         setSheetState(() {});
         Navigator.pop(context);
@@ -226,7 +229,10 @@ class _VirtualArduinoBoardState extends State<VirtualArduinoBoard> with TickerPr
                   title: 'Light',
                   isOn: widget.bridge.relay1On,
                   accentColor: const Color(0xFFFBBF24),
-                  onTap: () => widget.bridge.toggleRelay(1),
+                  onTap: () {
+                    widget.onInteraction?.call();
+                    widget.bridge.toggleRelay(1);
+                  },
                   iconWidget: _buildGlowingIcon(
                     isOn: widget.bridge.relay1On,
                     accentColor: const Color(0xFFFBBF24),
@@ -249,7 +255,10 @@ class _VirtualArduinoBoardState extends State<VirtualArduinoBoard> with TickerPr
                   title: 'Fan',
                   isOn: widget.bridge.relay2On,
                   accentColor: const Color(0xFF22D3EE),
-                  onTap: () => widget.bridge.toggleRelay(2),
+                  onTap: () {
+                    widget.onInteraction?.call();
+                    widget.bridge.toggleRelay(2);
+                  },
                   iconWidget: _buildGlowingIcon(
                     isOn: widget.bridge.relay2On,
                     accentColor: const Color(0xFF22D3EE),
@@ -286,7 +295,10 @@ class _VirtualArduinoBoardState extends State<VirtualArduinoBoard> with TickerPr
                   title: 'Plug / TV',
                   isOn: widget.bridge.relay3On,
                   accentColor: const Color(0xFF60A5FA),
-                  onTap: () => widget.bridge.toggleRelay(3),
+                  onTap: () {
+                    widget.onInteraction?.call();
+                    widget.bridge.toggleRelay(3);
+                  },
                   iconWidget: _buildGlowingIcon(
                     isOn: widget.bridge.relay3On,
                     accentColor: const Color(0xFF60A5FA),
