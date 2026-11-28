@@ -5,74 +5,51 @@ import 'dart:math' as math;
 // Imports HardwareBridge models and state definitions.
 import '../services/hardware_bridge.dart';
 
-// VirtualArduinoBoard renders an interactive visual Bento simulation of an Arduino Uno and connected peripherals.
+// VirtualArduinoBoard renders the pure 2x2 glassmorphic Smart-Home Hub grid matching the Sleek Smart-Home Hub design.
 class VirtualArduinoBoard extends StatefulWidget {
-  // Reference to the shared hardware bridge instance.
   final HardwareBridge bridge;
 
-  // Constructor receiving the required hardware bridge instance.
   const VirtualArduinoBoard({
-    // Passes key to superclass.
     super.key,
-    // Assigns bridge instance.
     required this.bridge,
   });
 
-  // Creates mutable state for the virtual board widget.
   @override
   State<VirtualArduinoBoard> createState() => _VirtualArduinoBoardState();
 }
 
-// State class managing animations and board interactions.
 class _VirtualArduinoBoardState extends State<VirtualArduinoBoard> with TickerProviderStateMixin {
-  // Animation controller driving the spinning motion of the cooling fan icon when Relay 2 is ON.
   late AnimationController _fanController;
-
-  // Animation controller driving the rainbow color cycle for the RGB LED party mode.
   late AnimationController _rgbCycleController;
-
-  // Animation producing hue rotation from 0.0 to 360.0 degrees.
   late Animation<double> _rainbowHueAnimation;
 
-  // Initializes controllers and registers state listeners on widget creation.
   @override
   void initState() {
-    // Calls base class initState.
     super.initState();
 
-    // Sets up fan rotation animation controller with 1-second continuous rotation loop.
     _fanController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1000),
     );
 
-    // Sets up RGB cycle animation controller with 3-second continuous rainbow loop.
     _rgbCycleController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 3000),
     );
 
-    // Creates continuous hue tween from 0 to 360 degrees.
     _rainbowHueAnimation = Tween<double>(begin: 0.0, end: 360.0).animate(_rgbCycleController);
 
-    // Syncs animation controllers with the initial hardware bridge state.
     _updateAnimationStates();
-
-    // Listens to hardware bridge state changes (voice commands or manual clicks).
     widget.bridge.addListener(_onBridgeChanged);
   }
 
-  // Listener called whenever hardware bridge state transitions occur.
   void _onBridgeChanged() {
-    // Re-evaluates animation playing states.
     _updateAnimationStates();
-    // Triggers rebuild to update visual relay and LED indicators.
     if (mounted) {
       setState(() {});
     }
   }
 
-  // Re-evaluates animation playing states and re-attaches listener if bridge reference updates.
   @override
   void didUpdateWidget(covariant VirtualArduinoBoard oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -83,53 +60,41 @@ class _VirtualArduinoBoardState extends State<VirtualArduinoBoard> with TickerPr
     }
   }
 
-  // Manages playing/stopping of fan and RGB animations based on bridge state.
   void _updateAnimationStates() {
-    // Controls fan spinning animation based on Relay 2 state.
     if (widget.bridge.relay2On) {
-      // Starts repeating rotation if fan is ON.
       if (!_fanController.isAnimating) {
         _fanController.repeat();
       }
     } else {
-      // Stops fan rotation when fan is OFF.
       if (_fanController.isAnimating) {
         _fanController.stop();
       }
     }
 
-    // Controls RGB rainbow animation based on RGB mode.
     if (widget.bridge.rgbMode == RgbMode.cycle) {
-      // Starts rainbow cycle if party mode is active.
       if (!_rgbCycleController.isAnimating) {
         _rgbCycleController.repeat();
       }
     } else {
-      // Stops rainbow cycle when solid color or OFF is active.
       if (_rgbCycleController.isAnimating) {
         _rgbCycleController.stop();
       }
     }
   }
 
-  // Disposes animation controllers and detaches listeners cleanly.
   @override
   void dispose() {
-    // Removes bridge change listener.
     widget.bridge.removeListener(_onBridgeChanged);
-    // Disposes fan controller.
     _fanController.dispose();
-    // Disposes RGB cycle controller.
     _rgbCycleController.dispose();
-    // Calls super dispose.
     super.dispose();
   }
 
-  // Resolves the current display color for the virtual RGB LED.
+  // Resolves the current display color for the RGB Mood Light tile.
   Color _resolveRgbColor() {
     switch (widget.bridge.rgbMode) {
       case RgbMode.off:
-        return const Color(0xFF27272A);
+        return const Color(0xFF5A6270);
       case RgbMode.red:
         return const Color(0xFFEF4444);
       case RgbMode.green:
@@ -137,577 +102,347 @@ class _VirtualArduinoBoardState extends State<VirtualArduinoBoard> with TickerPr
       case RgbMode.blue:
         return const Color(0xFF3B82F6);
       case RgbMode.white:
-        return const Color(0xFFFAFAFA);
+        return const Color(0xFFF8FAFC);
       case RgbMode.cycle:
-        return HSLColor.fromAHSL(1.0, _rainbowHueAnimation.value, 1.0, 0.55).toColor();
+        return HSLColor.fromAHSL(1.0, _rainbowHueAnimation.value, 1.0, 0.62).toColor();
     }
   }
 
-  // Builds the virtual Arduino board widget tree in a modern Bento Grid.
-  @override
-  Widget build(BuildContext context) {
-    // Calculates count of active relays for status summary.
-    final activeRelayCount = (widget.bridge.relay1On ? 1 : 0) +
-        (widget.bridge.relay2On ? 1 : 0) +
-        (widget.bridge.relay3On ? 1 : 0);
-
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
-      padding: const EdgeInsets.all(16.0),
-      decoration: BoxDecoration(
-        color: const Color(0xFF121215),
-        borderRadius: BorderRadius.circular(16.0),
-        border: Border.all(color: const Color(0xFF27272A)),
+  // Opens a sleek glassmorphic bottom sheet for picking RGB Mood Light colors.
+  void _showRgbPickerSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1A1F2B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24.0)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // -----------------------------------------------------------
-          // BOARD HEADER: Title, Microcontroller Model & Activity LEDs
-          // -----------------------------------------------------------
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              // Board name & architecture badge wrapped in Expanded to prevent overflow.
-              Expanded(
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.hub_outlined,
-                      color: Color(0xFFA1A1AA),
-                      size: 18.0,
-                    ),
-                    const SizedBox(width: 8.0),
-                    const Flexible(
-                      child: Text(
-                        'Automation Hub',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Color(0xFFFAFAFA),
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8.0),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF18181B),
-                        borderRadius: BorderRadius.circular(6.0),
-                        border: Border.all(color: const Color(0xFF27272A)),
-                      ),
-                      child: const Text(
-                        '9600 BAUD',
-                        style: TextStyle(
-                          color: Color(0xFFA1A1AA),
-                          fontSize: 9.5,
-                          fontFamily: 'monospace',
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(width: 8.0),
-
-              // Activity LEDs (PWR, TX, RX).
-              Row(
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20.0, 14.0, 20.0, 24.0),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _buildStatusLed('PWR', const Color(0xFF10B981), isLit: true),
-                  const SizedBox(width: 8.0),
-                  _buildStatusLed('TX', const Color(0xFFF59E0B), isLit: widget.bridge.txBlinking),
-                  const SizedBox(width: 8.0),
-                  _buildStatusLed('RX', const Color(0xFF06B6D4), isLit: widget.bridge.rxBlinking),
+                  Center(
+                    child: Container(
+                      width: 40.0,
+                      height: 4.0,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.18),
+                        borderRadius: BorderRadius.circular(2.0),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16.0),
+                  const Text(
+                    'RGB Mood Light',
+                    style: TextStyle(
+                      color: Color(0xFFF8FAFC),
+                      fontSize: 17.0,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4.0),
+                  const Text(
+                    'Choose a mood color or turn off (Pins D3, D5, D6)',
+                    style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.0),
+                  ),
+                  const SizedBox(height: 16.0),
+                  Wrap(
+                    spacing: 10.0,
+                    runSpacing: 10.0,
+                    children: [
+                      _buildRgbOption('Red', const Color(0xFFEF4444), RgbMode.red, setSheetState),
+                      _buildRgbOption('Green', const Color(0xFF10B981), RgbMode.green, setSheetState),
+                      _buildRgbOption('Blue', const Color(0xFF3B82F6), RgbMode.blue, setSheetState),
+                      _buildRgbOption('White', const Color(0xFFF8FAFC), RgbMode.white, setSheetState),
+                      _buildRgbOption('Party', const Color(0xFFA855F7), RgbMode.cycle, setSheetState),
+                      _buildRgbOption('Off', const Color(0xFF64748B), RgbMode.off, setSheetState),
+                    ],
+                  ),
                 ],
               ),
-            ],
-          ),
-
-          const SizedBox(height: 14.0),
-          const Divider(color: Color(0xFF27272A), height: 1.0),
-          const SizedBox(height: 14.0),
-
-          // -----------------------------------------------------------
-          // 2-COLUMN HARDWARE BENTO GRID (Relays 1, 2, 3 & Summary)
-          // -----------------------------------------------------------
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Column 1: Relay 1 (Light D7)
-                Expanded(
-                  child: _buildBentoRelayTile(
-                    title: 'Living Light',
-                    pinLabel: 'D7',
-                    isOn: widget.bridge.relay1On,
-                    accentColor: const Color(0xFFF59E0B),
-                    icon: Icons.lightbulb,
-                    onToggle: () => widget.bridge.toggleRelay(1),
-                    hint: '"turn on light"',
-                  ),
-                ),
-                const SizedBox(width: 10.0),
-                // Column 2: Relay 2 (Fan D8)
-                Expanded(
-                  child: _buildBentoRelayTile(
-                    title: 'Cooling Fan',
-                    pinLabel: 'D8',
-                    isOn: widget.bridge.relay2On,
-                    accentColor: const Color(0xFF06B6D4),
-                    icon: Icons.wind_power,
-                    customIcon: RotationTransition(
-                      turns: _fanController,
-                      child: SizedBox(
-                        width: 20.0,
-                        height: 20.0,
-                        child: CustomPaint(
-                          painter: CoolingFanRotorPainter(
-                            color: widget.bridge.relay2On ? const Color(0xFF06B6D4) : const Color(0xFF71717A),
-                          ),
-                        ),
-                      ),
-                    ),
-                    onToggle: () => widget.bridge.toggleRelay(2),
-                    hint: '"turn on fan"',
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 10.0),
-
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Column 1: Relay 3 (TV / Plug D9)
-                Expanded(
-                  child: _buildBentoRelayTile(
-                    title: 'Smart TV',
-                    pinLabel: 'D9',
-                    isOn: widget.bridge.relay3On,
-                    accentColor: const Color(0xFFA855F7),
-                    icon: Icons.tv,
-                    onToggle: () => widget.bridge.toggleRelay(3),
-                    hint: '"turn on tv"',
-                  ),
-                ),
-                const SizedBox(width: 10.0),
-                // Column 2: Master Relay Status Summary Tile (Equalized size with other Bento tiles)
-                Expanded(
-                  child: _buildRelayBusTile(activeRelayCount),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 14.0),
-          const Divider(color: Color(0xFF27272A), height: 1.0),
-          const SizedBox(height: 14.0),
-
-          // -----------------------------------------------------------
-          // BENTO ROW: PWM RGB MOOD LIGHTING (PINS D3/D5/D6)
-          // -----------------------------------------------------------
-          Container(
-            padding: const EdgeInsets.all(12.0),
-            decoration: BoxDecoration(
-              color: const Color(0xFF09090B),
-              borderRadius: BorderRadius.circular(12.0),
-              border: Border.all(color: const Color(0xFF27272A)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Top row with virtual glowing LED diffuser and active status.
-                Row(
-                  children: [
-                    // RGB LED Lens Indicator.
-                    AnimatedBuilder(
-                      animation: _rgbCycleController,
-                      builder: (context, child) {
-                        final rgbColor = _resolveRgbColor();
-                        final isRgbActive = widget.bridge.rgbMode != RgbMode.off;
-
-                        return Container(
-                          width: 32.0,
-                          height: 32.0,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: rgbColor,
-                            border: Border.all(
-                              color: isRgbActive ? Colors.white.withOpacity(0.5) : const Color(0xFF27272A),
-                              width: 1.5,
-                            ),
-                            boxShadow: isRgbActive
-                                ? [
-                                    BoxShadow(
-                                      color: rgbColor.withOpacity(0.35),
-                                      blurRadius: 10.0,
-                                      spreadRadius: 1.0,
-                                    ),
-                                  ]
-                                : [],
-                          ),
-                        );
-                      },
-                    ),
-
-                    const SizedBox(width: 12.0),
-
-                    // Title & PWM Pin badge.
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              const Text(
-                                'RGB Mood Light',
-                                style: TextStyle(
-                                  color: Color(0xFFFAFAFA),
-                                  fontSize: 13.0,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(width: 6.0),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5.0, vertical: 1.0),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF18181B),
-                                  borderRadius: BorderRadius.circular(4.0),
-                                ),
-                                child: const Text(
-                                  'D3, D5, D6',
-                                  style: TextStyle(
-                                    color: Color(0xFFA1A1AA),
-                                    fontSize: 9.5,
-                                    fontFamily: 'monospace',
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 2.0),
-                          Text(
-                            _getRgbModeTitle(widget.bridge.rgbMode),
-                            style: const TextStyle(
-                              color: Color(0xFFA1A1AA),
-                              fontSize: 11.0,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 12.0),
-
-                // Manual Tap-to-Test Quick Color Selector Chips
-                Wrap(
-                  spacing: 6.0,
-                  runSpacing: 6.0,
-                  children: [
-                    _buildRgbPill('Red', const Color(0xFFEF4444), RgbMode.red),
-                    _buildRgbPill('Green', const Color(0xFF10B981), RgbMode.green),
-                    _buildRgbPill('Blue', const Color(0xFF3B82F6), RgbMode.blue),
-                    _buildRgbPill('White', const Color(0xFFFAFAFA), RgbMode.white),
-                    _buildRgbPill('Party', const Color(0xFFEC4899), RgbMode.cycle),
-                    _buildRgbPill('Off', const Color(0xFF71717A), RgbMode.off),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+            );
+          },
+        );
+      },
     );
   }
 
-  // Returns concise title for active RGB mode.
-  String _getRgbModeTitle(RgbMode mode) {
-    switch (mode) {
-      case RgbMode.off:
-        return 'Extinguished (OFF)';
-      case RgbMode.red:
-        return 'Solid Red Mood';
-      case RgbMode.green:
-        return 'Solid Green Mood';
-      case RgbMode.blue:
-        return 'Solid Blue Mood';
-      case RgbMode.white:
-        return 'Ambient White';
-      case RgbMode.cycle:
-        return 'Party Mode Cycle';
-    }
-  }
-
-  // Builds an interactive Bento Relay card.
-  Widget _buildBentoRelayTile({
-    required String title,
-    required String pinLabel,
-    required bool isOn,
-    required Color accentColor,
-    required IconData icon,
-    Widget? customIcon,
-    required VoidCallback onToggle,
-    required String hint,
-  }) {
-    return InkWell(
-      onTap: onToggle,
-      borderRadius: BorderRadius.circular(12.0),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.all(12.0),
-        decoration: BoxDecoration(
-          color: isOn ? accentColor.withOpacity(0.08) : const Color(0xFF09090B),
-          borderRadius: BorderRadius.circular(12.0),
-          border: Border.all(
-            color: isOn ? accentColor.withOpacity(0.5) : const Color(0xFF27272A),
-            width: 1.0,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Top Row: Pin label and Active status indicator dot.
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5.0, vertical: 1.5),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF18181B),
-                    borderRadius: BorderRadius.circular(4.0),
-                  ),
-                  child: Text(
-                    pinLabel,
-                    style: const TextStyle(
-                      color: Color(0xFFA1A1AA),
-                      fontSize: 9.5,
-                      fontFamily: 'monospace',
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                Container(
-                  width: 7.0,
-                  height: 7.0,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: isOn ? accentColor : const Color(0xFF27272A),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10.0),
-            // Icon.
-            customIcon ??
-                Icon(
-                  icon,
-                  size: 20.0,
-                  color: isOn ? accentColor : const Color(0xFF71717A),
-                ),
-            const SizedBox(height: 8.0),
-            // Title.
-            Text(
-              title,
-              style: TextStyle(
-                color: isOn ? const Color(0xFFFAFAFA) : const Color(0xFFA1A1AA),
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 2.0),
-            // Hint.
-            Text(
-              isOn ? 'ON' : 'OFF',
-              style: TextStyle(
-                color: isOn ? accentColor : const Color(0xFF71717A),
-                fontSize: 10.5,
-                fontFamily: 'monospace',
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // Builds the master Relay Bus status tile with matching Bento dimensions and visual hierarchy.
-  Widget _buildRelayBusTile(int activeRelayCount) {
-    final bool anyActive = activeRelayCount > 0;
-    const Color busAccent = Color(0xFF10B981); // Emerald bus active accent
-
+  Widget _buildRgbOption(String label, Color color, RgbMode mode, StateSetter setSheetState) {
+    final isSelected = widget.bridge.rgbMode == mode;
     return InkWell(
       onTap: () {
-        // Tap to master toggle all relay channels simultaneously.
-        if (anyActive) {
-          widget.bridge.sendCommand('ALL_OFF');
-        } else {
-          widget.bridge.sendCommand('ALL_ON');
-        }
+        widget.bridge.setRgb(mode);
+        setSheetState(() {});
+        Navigator.pop(context);
       },
-      borderRadius: BorderRadius.circular(12.0),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.all(12.0),
+      borderRadius: BorderRadius.circular(999.0),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 9.0),
         decoration: BoxDecoration(
-          color: anyActive ? busAccent.withOpacity(0.08) : const Color(0xFF09090B),
-          borderRadius: BorderRadius.circular(12.0),
+          color: isSelected ? color.withOpacity(0.20) : Colors.white.withOpacity(0.05),
+          borderRadius: BorderRadius.circular(999.0),
           border: Border.all(
-            color: anyActive ? busAccent.withOpacity(0.5) : const Color(0xFF27272A),
-            width: 1.0,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Top Row: Pin label badge and 5V VCC power rail indicator.
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5.0, vertical: 1.5),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF18181B),
-                    borderRadius: BorderRadius.circular(4.0),
-                  ),
-                  child: const Text(
-                    'RELAY BUS',
-                    style: TextStyle(
-                      color: Color(0xFFA1A1AA),
-                      fontSize: 9.5,
-                      fontFamily: 'monospace',
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5.0, vertical: 1.5),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF18181B),
-                    borderRadius: BorderRadius.circular(4.0),
-                  ),
-                  child: const Text(
-                    '5V VCC',
-                    style: TextStyle(
-                      color: Color(0xFFA1A1AA),
-                      fontSize: 9.0,
-                      fontFamily: 'monospace',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10.0),
-            // Multi-channel bus routing icon matching the 20.0 size in _buildBentoRelayTile.
-            Icon(
-              Icons.alt_route,
-              size: 20.0,
-              color: anyActive ? busAccent : const Color(0xFF71717A),
-            ),
-            const SizedBox(height: 8.0),
-            // Title: Active relay count.
-            Text(
-              '$activeRelayCount of 3 Active',
-              style: TextStyle(
-                color: anyActive ? const Color(0xFFFAFAFA) : const Color(0xFFA1A1AA),
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 2.0),
-            // State: Monospace status description matching the height & alignment of the other tiles.
-            Text(
-              activeRelayCount == 3
-                  ? 'All channels closed'
-                  : activeRelayCount == 0
-                      ? 'All channels open'
-                      : 'Mixed state',
-              overflow: TextOverflow.ellipsis,
-              maxLines: 1,
-              style: TextStyle(
-                color: anyActive ? busAccent : const Color(0xFF71717A),
-                fontSize: 10.5,
-                fontFamily: 'monospace',
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // Builds an activity indicator dot with label.
-  Widget _buildStatusLed(String label, Color color, {required bool isLit}) {
-    return Row(
-      children: [
-        AnimatedContainer(
-          duration: const Duration(milliseconds: 80),
-          width: 6.5,
-          height: 6.5,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: isLit ? color : const Color(0xFF27272A),
-          ),
-        ),
-        const SizedBox(width: 4.0),
-        Text(
-          label,
-          style: const TextStyle(
-            color: Color(0xFF71717A),
-            fontSize: 9.0,
-            fontFamily: 'monospace',
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ],
-    );
-  }
-
-  // Builds a minimalist color pill for RGB selection.
-  Widget _buildRgbPill(String label, Color color, RgbMode mode) {
-    final isSelected = widget.bridge.rgbMode == mode;
-
-    return InkWell(
-      onTap: () => widget.bridge.setRgb(mode),
-      borderRadius: BorderRadius.circular(8.0),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 9.0, vertical: 4.5),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF18181B) : const Color(0xFF121215),
-          borderRadius: BorderRadius.circular(8.0),
-          border: Border.all(
-            color: isSelected ? color : const Color(0xFF27272A),
-            width: 1.0,
+            color: isSelected ? color.withOpacity(0.8) : Colors.white.withOpacity(0.12),
           ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 6.0,
-              height: 6.0,
-              decoration: BoxDecoration(
-                color: color,
-                shape: BoxShape.circle,
-              ),
+              width: 10.0,
+              height: 10.0,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
             ),
-            const SizedBox(width: 5.0),
+            const SizedBox(width: 8.0),
             Text(
               label,
               style: TextStyle(
-                color: isSelected ? const Color(0xFFFAFAFA) : const Color(0xFFA1A1AA),
-                fontSize: 11.0,
-                fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                color: isSelected ? const Color(0xFFF8FAFC) : const Color(0xFFCBD5E1),
+                fontSize: 13.0,
+                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        // Row 1: Light & Fan
+        Row(
+          children: [
+            Expanded(
+              child: AspectRatio(
+                aspectRatio: 0.96,
+                child: _buildHeroTile(
+                  title: 'Light',
+                  isOn: widget.bridge.relay1On,
+                  accentColor: const Color(0xFFFBBF24),
+                  onTap: () => widget.bridge.toggleRelay(1),
+                  iconWidget: _buildGlowingIcon(
+                    isOn: widget.bridge.relay1On,
+                    accentColor: const Color(0xFFFBBF24),
+                    child: Icon(
+                      Icons.lightbulb_rounded,
+                      size: 54.0,
+                      color: widget.bridge.relay1On
+                          ? const Color(0xFFFDE68A)
+                          : const Color(0xFF5A6270),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 16.0),
+            Expanded(
+              child: AspectRatio(
+                aspectRatio: 0.96,
+                child: _buildHeroTile(
+                  title: 'Fan',
+                  isOn: widget.bridge.relay2On,
+                  accentColor: const Color(0xFF22D3EE),
+                  onTap: () => widget.bridge.toggleRelay(2),
+                  iconWidget: _buildGlowingIcon(
+                    isOn: widget.bridge.relay2On,
+                    accentColor: const Color(0xFF22D3EE),
+                    child: RotationTransition(
+                      turns: _fanController,
+                      child: SizedBox(
+                        width: 52.0,
+                        height: 52.0,
+                        child: CustomPaint(
+                          painter: CoolingFanRotorPainter(
+                            color: widget.bridge.relay2On
+                                ? const Color(0xFF06B6D4)
+                                : const Color(0xFF71717A),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 16.0),
+
+        // Row 2: Plug / TV & RGB Mood Light
+        Row(
+          children: [
+            Expanded(
+              child: AspectRatio(
+                aspectRatio: 0.96,
+                child: _buildHeroTile(
+                  title: 'Plug / TV',
+                  isOn: widget.bridge.relay3On,
+                  accentColor: const Color(0xFF60A5FA),
+                  onTap: () => widget.bridge.toggleRelay(3),
+                  iconWidget: _buildGlowingIcon(
+                    isOn: widget.bridge.relay3On,
+                    accentColor: const Color(0xFF60A5FA),
+                    child: Icon(
+                      Icons.tv_rounded,
+                      size: 52.0,
+                      color: widget.bridge.relay3On
+                          ? const Color(0xFF93C5FD)
+                          : const Color(0xFF5A6270),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 16.0),
+            Expanded(
+              child: AspectRatio(
+                aspectRatio: 0.96,
+                child: AnimatedBuilder(
+                  animation: _rgbCycleController,
+                  builder: (context, child) {
+                    final isRgbOn = widget.bridge.rgbMode != RgbMode.off;
+                    final rgbColor = isRgbOn ? _resolveRgbColor() : const Color(0xFFA855F7);
+
+                    return _buildHeroTile(
+                      title: 'RGB Mood Light',
+                      isOn: isRgbOn,
+                      accentColor: rgbColor,
+                      onTap: _showRgbPickerSheet,
+                      iconWidget: _buildGlowingIcon(
+                        isOn: isRgbOn,
+                        accentColor: rgbColor,
+                        child: SizedBox(
+                          width: 52.0,
+                          height: 52.0,
+                          child: CustomPaint(
+                            painter: MoodLampPainter(
+                              color: isRgbOn ? rgbColor : const Color(0xFF5A6270),
+                              isOn: isRgbOn,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGlowingIcon({
+    required bool isOn,
+    required Color accentColor,
+    required Widget child,
+  }) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        if (isOn)
+          Container(
+            width: 58.0,
+            height: 58.0,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: accentColor.withOpacity(0.45),
+                  blurRadius: 28.0,
+                  spreadRadius: 4.0,
+                ),
+              ],
+            ),
+          ),
+        child,
+      ],
+    );
+  }
+
+  // Builds a square glassmorphic smart-home tile matching the Sleek Smart-Home Hub mockup.
+  Widget _buildHeroTile({
+    required String title,
+    required bool isOn,
+    required Color accentColor,
+    required VoidCallback onTap,
+    required Widget iconWidget,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 16.0),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: isOn
+                ? [
+                    const Color(0xFF2D3342).withOpacity(0.82),
+                    const Color(0xFF202531).withOpacity(0.88),
+                  ]
+                : [
+                    const Color(0xFF252A36).withOpacity(0.65),
+                    const Color(0xFF1A1E28).withOpacity(0.76),
+                  ],
+          ),
+          borderRadius: BorderRadius.circular(24.0),
+          border: Border.all(
+            color: isOn
+                ? accentColor.withOpacity(0.60)
+                : Colors.white.withOpacity(0.14),
+            width: 1.2,
+          ),
+          boxShadow: isOn
+              ? [
+                  BoxShadow(
+                    color: accentColor.withOpacity(0.20),
+                    blurRadius: 24.0,
+                    spreadRadius: 1.0,
+                  ),
+                ]
+              : [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.22),
+                    blurRadius: 16.0,
+                    offset: const Offset(0.0, 6.0),
+                  ),
+                ],
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Color(0xFFF1F5F9),
+                fontSize: 15.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            Expanded(
+              child: Center(child: iconWidget),
+            ),
+            Text(
+              isOn ? 'ON' : 'OFF',
+              style: TextStyle(
+                color: isOn ? accentColor : const Color(0xFF8B94A3),
+                fontSize: 14.0,
+                fontWeight: FontWeight.w500,
+                letterSpacing: 0.6,
               ),
             ),
           ],
@@ -717,9 +452,71 @@ class _VirtualArduinoBoardState extends State<VirtualArduinoBoard> with TickerPr
   }
 }
 
+// CustomPainter rendering a clean table-lamp silhouette for the RGB Mood Light tile.
+class MoodLampPainter extends CustomPainter {
+  final Color color;
+  final bool isOn;
+
+  const MoodLampPainter({required this.color, required this.isOn});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    final shadePaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+
+    final shadePath = Path()
+      ..moveTo(w * 0.30, h * 0.14)
+      ..lineTo(w * 0.70, h * 0.14)
+      ..lineTo(w * 0.80, h * 0.56)
+      ..lineTo(w * 0.20, h * 0.56)
+      ..close();
+    canvas.drawPath(shadePath, shadePaint);
+
+    // Subtle bright center inside shade when active.
+    if (isOn) {
+      final innerPaint = Paint()
+        ..color = Colors.white.withOpacity(0.45)
+        ..style = PaintingStyle.fill;
+      final innerPath = Path()
+        ..moveTo(w * 0.38, h * 0.20)
+        ..lineTo(w * 0.62, h * 0.20)
+        ..lineTo(w * 0.68, h * 0.52)
+        ..lineTo(w * 0.32, h * 0.52)
+        ..close();
+      canvas.drawPath(innerPath, innerPaint);
+    }
+
+    final stemPaint = Paint()
+      ..color = color
+      ..strokeWidth = 3.2
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+
+    // Central stem
+    canvas.drawLine(Offset(w * 0.50, h * 0.56), Offset(w * 0.50, h * 0.84), stemPaint);
+    // Base
+    canvas.drawLine(Offset(w * 0.32, h * 0.85), Offset(w * 0.68, h * 0.85), stemPaint);
+    // Pull chain
+    final chainPaint = Paint()
+      ..color = color.withOpacity(0.85)
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(w * 0.63, h * 0.56), Offset(w * 0.63, h * 0.68), chainPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant MoodLampPainter oldDelegate) {
+    return oldDelegate.color != color || oldDelegate.isOn != isOn;
+  }
+}
+
 // CustomPainter rendering a realistic, aerodynamic 3-blade cooling fan rotor.
 class CoolingFanRotorPainter extends CustomPainter {
-  // Color tint of the fan blades and hub.
   final Color color;
 
   const CoolingFanRotorPainter({required this.color});
@@ -732,16 +529,14 @@ class CoolingFanRotorPainter extends CustomPainter {
       ..style = PaintingStyle.fill
       ..isAntiAlias = true;
 
-    // Draws central mounting hub
-    canvas.drawCircle(center, 3.2, paint);
+    canvas.drawCircle(center, size.width * 0.14, paint);
 
-    // Draws 3 aerodynamic curved fan rotor blades spaced at 120-degree intervals.
     for (int i = 0; i < 3; i++) {
       final baseAngle = i * (2 * math.pi / 3) - (math.pi / 2);
       final path = Path();
 
-      const innerRadius = 2.8;
-      final outerRadius = size.width * 0.48; // ~9.6px for 20x20
+      final innerRadius = size.width * 0.12;
+      final outerRadius = size.width * 0.48;
 
       final p0 = center + Offset(innerRadius * math.cos(baseAngle - 0.35), innerRadius * math.sin(baseAngle - 0.35));
       final pTipLeading = center + Offset(outerRadius * math.cos(baseAngle + 0.15), outerRadius * math.sin(baseAngle + 0.15));
@@ -749,21 +544,18 @@ class CoolingFanRotorPainter extends CustomPainter {
       final p3 = center + Offset(innerRadius * math.cos(baseAngle + 0.45), innerRadius * math.sin(baseAngle + 0.45));
 
       path.moveTo(p0.dx, p0.dy);
-      // Aerodynamic swept leading edge
       path.quadraticBezierTo(
         center.dx + (outerRadius * 0.6 * math.cos(baseAngle)),
         center.dy + (outerRadius * 0.6 * math.sin(baseAngle)),
         pTipLeading.dx,
         pTipLeading.dy,
       );
-      // Curved blade tip perimeter
       path.quadraticBezierTo(
         center.dx + (outerRadius * math.cos(baseAngle + 0.42)),
         center.dy + (outerRadius * math.sin(baseAngle + 0.42)),
         pTipTrailing.dx,
         pTipTrailing.dy,
       );
-      // Trailing edge returning to mounting hub
       path.quadraticBezierTo(
         center.dx + (outerRadius * 0.5 * math.cos(baseAngle + 0.6)),
         center.dy + (outerRadius * 0.5 * math.sin(baseAngle + 0.6)),
@@ -775,11 +567,10 @@ class CoolingFanRotorPainter extends CustomPainter {
       canvas.drawPath(path, paint);
     }
 
-    // Mechanical central axle core
     final axlePaint = Paint()
-      ..color = const Color(0xFF121215)
+      ..color = const Color(0xFF1F2430)
       ..style = PaintingStyle.fill;
-    canvas.drawCircle(center, 1.2, axlePaint);
+    canvas.drawCircle(center, size.width * 0.055, axlePaint);
   }
 
   @override
