@@ -7,6 +7,7 @@ class VoiceFeedbackService {
   final FlutterTts _tts = FlutterTts();
   bool _voiceReplyEnabled = false;
   bool _ttsInitialized = false;
+  String? _resolvedArabicLocale;
 
   bool get voiceReplyEnabled => _voiceReplyEnabled;
 
@@ -30,12 +31,44 @@ class VoiceFeedbackService {
     }
   }
 
+  Future<bool> _isTtsLanguageAvailable(String locale) async {
+    try {
+      final available = await _tts.isLanguageAvailable(locale);
+      return available == true || available == 1;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String> _resolveArabicLocale() async {
+    for (final candidate in const ['ar-EG', 'ar-SA', 'ar']) {
+      if (await _isTtsLanguageAvailable(candidate)) {
+        return candidate;
+      }
+    }
+    try {
+      final languages = await _tts.getLanguages;
+      if (languages is List) {
+        for (final lang in languages) {
+          final value = lang?.toString().trim() ?? '';
+          if (value.toLowerCase().startsWith('ar')) {
+            return value;
+          }
+        }
+      }
+    } catch (_) {
+      // Safely ignore on platforms without TTS language listing support.
+    }
+    return 'ar-EG';
+  }
+
   Future<void> _ensureTtsInitialized() async {
     if (_ttsInitialized) return;
     try {
       await _tts.setSpeechRate(0.54);
       await _tts.setVolume(1.0);
       await _tts.setPitch(1.0);
+      _resolvedArabicLocale ??= await _resolveArabicLocale();
       _ttsInitialized = true;
     } catch (e) {
       debugPrint('[TTS Init]: $e');
@@ -56,7 +89,10 @@ class VoiceFeedbackService {
 
     try {
       await _ensureTtsInitialized();
-      await _tts.setLanguage(isArabic ? 'ar-EG' : 'en-US');
+      if (isArabic) {
+        _resolvedArabicLocale ??= await _resolveArabicLocale();
+      }
+      await _tts.setLanguage(isArabic ? (_resolvedArabicLocale ?? 'ar-EG') : 'en-US');
       await _tts.stop();
       await _tts.speak(text);
     } catch (e) {

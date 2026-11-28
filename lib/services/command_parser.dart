@@ -155,6 +155,59 @@ class CommandParser {
     // PRIORITY 2 - SECTION B: RGB LED MOOD LIGHTING CONTROLS
     // -------------------------------------------------------------
     _VoiceCommandRule(
+      token: 'RGB_OFF',
+      description: 'RGB LED: Turn Off Mood Lighting',
+      category: 'RGB',
+      englishPhrases: [
+        'turn off rgb',
+        'rgb off',
+        'turn off mood light',
+        'turn off led',
+        'turn off colors',
+        'turn off the red light',
+        'turn off red light',
+        'turn off the green light',
+        'turn off green light',
+        'turn off the blue light',
+        'turn off blue light',
+        'turn off the white light',
+        'turn off white light',
+        'red light off',
+        'green light off',
+        'blue light off',
+        'white light off',
+        'itfi el led',
+        'etfi el led',
+        'eqfel el led',
+        'e2fel el led',
+        'itfi el alwan',
+        'etfi el alwan',
+        'eqfel el alwan',
+        'itfi enoor el melawen',
+        'etfi enoor el melawen',
+        'itfi el noor el melawen',
+        'etfi el noor el melawen',
+      ],
+      arabicPhrases: [
+        'اطفي النور الملون',
+        'اقفل النور الملون',
+        'طفي النور الملون',
+        'اطفي النور الاحمر',
+        'اقفل النور الاحمر',
+        'اطفي النور الاخضر',
+        'اقفل النور الاخضر',
+        'اطفي النور الازرق',
+        'اقفل النور الازرق',
+        'اطفي النور الابيض',
+        'اقفل النور الابيض',
+        'اطفي الالوان',
+        'اقفل الالوان',
+        'اطفي الليد',
+        'اقفل الليد',
+        'طفي الليد',
+      ],
+    ),
+    _VoiceCommandRule(
       token: 'RGB_RED',
       description: 'RGB LED: Red Mood Lighting',
       category: 'RGB',
@@ -307,39 +360,6 @@ class CommandParser {
         'شغل الديسكو',
       ],
     ),
-    _VoiceCommandRule(
-      token: 'RGB_OFF',
-      description: 'RGB LED: Turn Off Mood Lighting',
-      category: 'RGB',
-      englishPhrases: [
-        'turn off rgb',
-        'rgb off',
-        'turn off mood light',
-        'turn off led',
-        'turn off colors',
-        'itfi el led',
-        'etfi el led',
-        'eqfel el led',
-        'e2fel el led',
-        'itfi el alwan',
-        'etfi el alwan',
-        'eqfel el alwan',
-        'itfi enoor el melawen',
-        'etfi enoor el melawen',
-        'itfi el noor el melawen',
-        'etfi el noor el melawen',
-      ],
-      arabicPhrases: [
-        'اطفي النور الملون',
-        'اقفل النور الملون',
-        'طفي النور الملون',
-        'اطفي الالوان',
-        'اقفل الالوان',
-        'اطفي الليد',
-        'اقفل الليد',
-        'طفي الليد',
-      ],
-    ),
 
     // -------------------------------------------------------------
     // PRIORITY 3 - SECTION A: RELAY APPLIANCES (Light, Fan, Plug/TV)
@@ -379,7 +399,8 @@ class CommandParser {
       ],
       arabicPhrases: [
         'شغل نور الاوضه',
-        'نور الاوضه',
+        'افتح نور الاوضه',
+        'ولع نور الاوضه',
         'شغل الاضاءه',
         'افتح الاضاءه',
         'شغل النور',
@@ -619,22 +640,35 @@ class CommandParser {
     final sanitizedInput = preprocessTranscript(rawTranscript);
 
     // Priority 0: User-defined custom aliases and multi-device scenes.
-    // Sort phrases longest-first per scene to avoid short partial overrides.
+    // Flatten across all scenes and sort globally longest-first so shorter
+    // phrases in one scene never hijack longer phrases in another scene.
+    final sceneCandidates =
+        <({CustomScene scene, String phrase, String normalizedPhrase})>[];
     for (final scene in customScenes) {
       if (scene.tokens.isEmpty) continue;
-      final sortedPhrases = List<String>.from(scene.triggerPhrases)
-        ..sort((a, b) => b.length.compareTo(a.length));
-      for (final phrase in sortedPhrases) {
-        final target = preprocessTranscript(phrase);
-        if (target.isNotEmpty && sanitizedInput.contains(target)) {
-          return CommandResult(
-            token: scene.tokens.first,
-            tokens: List<String>.from(scene.tokens),
-            matchedPhrase: phrase,
-            description: scene.name,
-            category: 'Scene',
-          );
+      for (final phrase in scene.triggerPhrases) {
+        final normalizedPhrase = preprocessTranscript(phrase);
+        if (normalizedPhrase.isNotEmpty) {
+          sceneCandidates.add((
+            scene: scene,
+            phrase: phrase,
+            normalizedPhrase: normalizedPhrase,
+          ));
         }
+      }
+    }
+    sceneCandidates.sort(
+      (a, b) => b.normalizedPhrase.length.compareTo(a.normalizedPhrase.length),
+    );
+    for (final entry in sceneCandidates) {
+      if (sanitizedInput.contains(entry.normalizedPhrase)) {
+        return CommandResult(
+          token: entry.scene.tokens.first,
+          tokens: List<String>.from(entry.scene.tokens),
+          matchedPhrase: entry.phrase,
+          description: entry.scene.name,
+          category: 'Scene',
+        );
       }
     }
 

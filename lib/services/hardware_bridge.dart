@@ -105,6 +105,13 @@ class HardwareBridge extends ChangeNotifier {
   // Transient RX LED blink indicator flag for the virtual Arduino board.
   bool _rxBlinking = false;
 
+  // Active timers for TX/RX LED pulse indicators.
+  Timer? _txPulseTimer;
+  Timer? _rxPulseTimer;
+
+  // Tracks whether dispose() has been called to guard async continuations.
+  bool _disposed = false;
+
   // History list of serial monitor log entries.
   final List<SerialLogEntry> _serialLogs = [];
 
@@ -187,6 +194,8 @@ class HardwareBridge extends ChangeNotifier {
 
   // Main entry point to transmit a serial command token to the smart home system.
   Future<void> sendCommand(String token) async {
+    if (_disposed) return;
+
     // Formats display payload with escaped newline symbol for visual console readability.
     final displayPayload = '$token\\n';
 
@@ -208,8 +217,11 @@ class HardwareBridge extends ChangeNotifier {
 
   // Executes command simulation by updating virtual board state and issuing simulated ACK.
   Future<void> _executeSimulation(String token) async {
+    if (_disposed) return;
+
     // Simulates realistic 25-millisecond microcontroller UART reception latency.
     await Future.delayed(const Duration(milliseconds: 25));
+    if (_disposed) return;
 
     // String holding the simulated Arduino acknowledgment response.
     String ackResponse;
@@ -324,6 +336,8 @@ class HardwareBridge extends ChangeNotifier {
 
   // Dispatches command to physical hardware module via Wi-Fi HTTP or Bluetooth SPP.
   Future<void> _executeHardware(String token) async {
+    if (_disposed) return;
+
     // Optimistically mirrors state on virtual dashboard immediately so UI switches update instantaneously.
     _mirrorStateLocally(token);
 
@@ -342,6 +356,7 @@ class HardwareBridge extends ChangeNotifier {
           headers: {'Content-Type': 'application/x-www-form-urlencoded'},
           body: {'cmd': token},
         ).timeout(const Duration(milliseconds: 800));
+        if (_disposed) return;
 
         // Triggers RX LED pulse upon receiving response.
         _triggerRxPulse();
@@ -355,6 +370,7 @@ class HardwareBridge extends ChangeNotifier {
           _addLog('RX', '[RX <- ESP32]: "HTTP Error ${response.statusCode}"');
         }
       } catch (e) {
+        if (_disposed) return;
         // Logs network connection or timeout exception.
         _addLog('SYS', '[Bridge Network Error]: Cannot reach $url ($e)');
       }
@@ -437,6 +453,8 @@ class HardwareBridge extends ChangeNotifier {
 
   // Appends a new log entry to the live monitor history.
   void _addLog(String direction, String message) {
+    if (_disposed) return;
+
     // Inserts new log at the end of the history list.
     _serialLogs.add(
       SerialLogEntry(
@@ -467,9 +485,12 @@ class HardwareBridge extends ChangeNotifier {
 
   // Pulses the virtual Arduino board TX LED briefly.
   void _triggerTxPulse() {
+    if (_disposed) return;
+    _txPulseTimer?.cancel();
     _txBlinking = true;
     notifyListeners();
-    Timer(const Duration(milliseconds: 90), () {
+    _txPulseTimer = Timer(const Duration(milliseconds: 90), () {
+      if (_disposed) return;
       _txBlinking = false;
       notifyListeners();
     });
@@ -477,11 +498,30 @@ class HardwareBridge extends ChangeNotifier {
 
   // Pulses the virtual Arduino board RX LED briefly.
   void _triggerRxPulse() {
+    if (_disposed) return;
+    _rxPulseTimer?.cancel();
     _rxBlinking = true;
     notifyListeners();
-    Timer(const Duration(milliseconds: 90), () {
+    _rxPulseTimer = Timer(const Duration(milliseconds: 90), () {
+      if (_disposed) return;
       _rxBlinking = false;
       notifyListeners();
     });
+  }
+
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _txPulseTimer?.cancel();
+    _txPulseTimer = null;
+    _rxPulseTimer?.cancel();
+    _rxPulseTimer = null;
+    super.dispose();
   }
 }

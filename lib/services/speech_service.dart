@@ -38,7 +38,7 @@ class SpeechService {
 
   String _currentLocale = 'ar-EG';
   String _resolvedArabicLocaleId = 'ar-EG';
-  final String _resolvedEnglishLocaleId = 'en-US';
+  String _resolvedEnglishLocaleId = 'en-US';
 
   final Stopwatch _latencyStopwatch = Stopwatch();
   DateTime _lastTriggerTime = DateTime.fromMillisecondsSinceEpoch(0);
@@ -99,16 +99,43 @@ class SpeechService {
       try {
         final availableLocales = await _speechRecognizer.locales();
         debugPrint('[STT Locales]: Found ${availableLocales.length} available speech locales on this system.');
+        bool foundExactArabic = false;
+        bool foundAnyArabic = false;
+        bool foundExactEnglish = false;
+        bool foundAnyEnglish = false;
+
         for (final loc in availableLocales) {
           final id = loc.localeId;
-          if (id == 'ar-EG' || id == 'ar_EG') {
-            _resolvedArabicLocaleId = id;
+          final lower = id.toLowerCase();
+
+          if (!foundExactArabic) {
+            if (lower == 'ar-eg' || lower == 'ar_eg') {
+              _resolvedArabicLocaleId = id;
+              foundExactArabic = true;
+              foundAnyArabic = true;
+            } else if (!foundAnyArabic && lower.startsWith('ar')) {
+              _resolvedArabicLocaleId = id;
+              foundAnyArabic = true;
+            }
+          }
+
+          if (!foundExactEnglish) {
+            if (lower == 'en-us' || lower == 'en_us') {
+              _resolvedEnglishLocaleId = id;
+              foundExactEnglish = true;
+              foundAnyEnglish = true;
+            } else if (!foundAnyEnglish && lower.startsWith('en')) {
+              _resolvedEnglishLocaleId = id;
+              foundAnyEnglish = true;
+            }
+          }
+
+          if (foundExactArabic && foundExactEnglish) {
             break;
-          } else if (id.startsWith('ar') && _resolvedArabicLocaleId == 'ar-EG') {
-            _resolvedArabicLocaleId = id;
           }
         }
         debugPrint('[STT Locales]: Active Arabic recognition locale set to "$_resolvedArabicLocaleId"');
+        debugPrint('[STT Locales]: Active English recognition locale set to "$_resolvedEnglishLocaleId"');
       } catch (e) {
         debugPrint('[STT Locales Error]: $e');
       }
@@ -178,7 +205,7 @@ class SpeechService {
         pauseFor: const Duration(seconds: 3),
         listenFor: const Duration(seconds: 10),
         onSoundLevelChange: (level) {
-          if (level > 1.5) {
+          if (level > 5.5) {
             _resetSilenceTimer();
           }
           onSoundLevelChanged?.call(level);

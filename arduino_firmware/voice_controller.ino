@@ -57,6 +57,12 @@ void setup() {
   // Configures the hardware UART serial port for communication at 9600 Baud
   Serial.begin(9600);
 
+  // Pre-loads internal pull-up (HIGH / RELAY_OFF) before switching to OUTPUT
+  // so Active-LOW optocoupler relays never click ON momentarily at boot
+  digitalWrite(PIN_RELAY_1, RELAY_OFF);
+  digitalWrite(PIN_RELAY_2, RELAY_OFF);
+  digitalWrite(PIN_RELAY_3, RELAY_OFF);
+
   // Sets Relay 1 pin as digital output
   pinMode(PIN_RELAY_1, OUTPUT);
 
@@ -65,11 +71,6 @@ void setup() {
 
   // Sets Relay 3 pin as digital output
   pinMode(PIN_RELAY_3, OUTPUT);
-
-  // Initializes all relays in the de-energized (OFF) state upon boot
-  digitalWrite(PIN_RELAY_1, RELAY_OFF);
-  digitalWrite(PIN_RELAY_2, RELAY_OFF);
-  digitalWrite(PIN_RELAY_3, RELAY_OFF);
 
   // Sets RGB LED Red PWM pin as digital output
   pinMode(PIN_RGB_RED, OUTPUT);

@@ -53,6 +53,7 @@ class _AutomationLabPageState extends State<AutomationLabPage> {
       text: existing != null ? existing.triggerPhrases.join(', ') : '',
     );
     final selectedTokens = List<String>.from(existing?.tokens ?? const <String>[]);
+    Future<void>? routeCompleted;
 
     showModalBottomSheet(
       context: context,
@@ -62,10 +63,16 @@ class _AutomationLabPageState extends State<AutomationLabPage> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24.0)),
       ),
       builder: (context) {
+        routeCompleted ??= ModalRoute.of(context)?.completed;
         return StatefulBuilder(
           builder: (context, setSheetState) {
+            final parsedPhrases = phrasesController.text
+                .split(RegExp(r'[,،\n]+'))
+                .map((p) => p.trim())
+                .where((p) => p.isNotEmpty)
+                .toList();
             final canSave = nameController.text.trim().isNotEmpty &&
-                phrasesController.text.trim().isNotEmpty &&
+                parsedPhrases.isNotEmpty &&
                 selectedTokens.isNotEmpty;
 
             return Padding(
@@ -118,6 +125,8 @@ class _AutomationLabPageState extends State<AutomationLabPage> {
                     const SizedBox(height: 10.0),
                     TextField(
                       controller: phrasesController,
+                      minLines: 1,
+                      maxLines: 3,
                       onChanged: (_) => setSheetState(() {}),
                       style: const TextStyle(color: Color(0xFFF8FAFC), fontSize: 13.5),
                       decoration: _inputDecoration(
@@ -147,7 +156,29 @@ class _AutomationLabPageState extends State<AutomationLabPage> {
                             setSheetState(() {
                               if (isSelected) {
                                 selectedTokens.remove(token);
+                              } else if (token == 'ALL_ON' || token == 'ALL_OFF') {
+                                selectedTokens
+                                  ..clear()
+                                  ..add(token);
                               } else {
+                                selectedTokens.remove('ALL_ON');
+                                selectedTokens.remove('ALL_OFF');
+                                if (token.startsWith('RGB_')) {
+                                  selectedTokens.removeWhere((t) => t.startsWith('RGB_'));
+                                } else {
+                                  const opposites = {
+                                    'R1_ON': 'R1_OFF',
+                                    'R1_OFF': 'R1_ON',
+                                    'R2_ON': 'R2_OFF',
+                                    'R2_OFF': 'R2_ON',
+                                    'R3_ON': 'R3_OFF',
+                                    'R3_OFF': 'R3_ON',
+                                  };
+                                  final opposite = opposites[token];
+                                  if (opposite != null) {
+                                    selectedTokens.remove(opposite);
+                                  }
+                                }
                                 selectedTokens.add(token);
                               }
                             });
@@ -199,16 +230,11 @@ class _AutomationLabPageState extends State<AutomationLabPage> {
                         onPressed: !canSave
                             ? null
                             : () async {
-                                final phrases = phrasesController.text
-                                    .split(',')
-                                    .map((p) => p.trim())
-                                    .where((p) => p.isNotEmpty)
-                                    .toList();
                                 final scene = CustomScene(
                                   id: existing?.id ??
                                       DateTime.now().microsecondsSinceEpoch.toString(),
                                   name: nameController.text.trim(),
-                                  triggerPhrases: phrases,
+                                  triggerPhrases: parsedPhrases,
                                   tokens: selectedTokens,
                                 );
                                 await widget.onSaveScene(scene);
@@ -227,7 +253,18 @@ class _AutomationLabPageState extends State<AutomationLabPage> {
           },
         );
       },
-    );
+    ).whenComplete(() {
+      final completed = routeCompleted;
+      if (completed != null) {
+        completed.whenComplete(() {
+          nameController.dispose();
+          phrasesController.dispose();
+        });
+      } else {
+        nameController.dispose();
+        phrasesController.dispose();
+      }
+    });
   }
 
   InputDecoration _inputDecoration(String hint) {

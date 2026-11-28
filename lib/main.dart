@@ -87,7 +87,7 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
     _waveformController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 800),
-    )..repeat(reverse: true);
+    );
 
     _hardwareBridge.addListener(_onBridgeStateChanged);
     _setupSpeechCallbacks();
@@ -151,9 +151,12 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
         setState(() {});
         if (isListening) {
           _pulseController.repeat(reverse: true);
+          _waveformController.repeat(reverse: true);
         } else {
           _pulseController.stop();
           _pulseController.reset();
+          _waveformController.stop();
+          _waveformController.reset();
         }
       }
     };
@@ -239,6 +242,7 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
   void _showModeSettingsDialog() {
     final ipController = TextEditingController(text: _hardwareBridge.esp32IpAddress);
     final portController = TextEditingController(text: _hardwareBridge.esp32Port.toString());
+    Future<void>? routeCompleted;
 
     showModalBottomSheet(
       context: context,
@@ -248,6 +252,7 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
         borderRadius: BorderRadius.vertical(top: Radius.circular(24.0)),
       ),
       builder: (context) {
+        routeCompleted ??= ModalRoute.of(context)?.completed;
         return StatefulBuilder(
           builder: (context, setSheetState) {
             final isHardware = _hardwareBridge.mode == BridgeMode.hardware;
@@ -514,7 +519,18 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
           },
         );
       },
-    );
+    ).whenComplete(() {
+      final completed = routeCompleted;
+      if (completed != null) {
+        completed.whenComplete(() {
+          ipController.dispose();
+          portController.dispose();
+        });
+      } else {
+        ipController.dispose();
+        portController.dispose();
+      }
+    });
   }
 
   Widget _buildModeOptionCard({
@@ -959,7 +975,12 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
                 ),
                 const SizedBox(width: 8.0),
                 GestureDetector(
-                  onTap: () => _speechService.toggleListening(),
+                  onTap: () async {
+                    if (!_speechService.isListening) {
+                      await _feedbackService.stopSpeaking();
+                    }
+                    await _speechService.toggleListening();
+                  },
                   child: AnimatedBuilder(
                     animation: _pulseController,
                     builder: (context, child) {
