@@ -17,9 +17,6 @@ An ultra-fast, zero-latency Speech-to-Text (**STT**) Smart Home Voice Assistant 
 4. [Voice Command Dictionary (EN & AR)](#-voice-command-dictionary-en--ar)
 5. [Hardware Pinout & Wiring Diagram](#-hardware-pinout--wiring-diagram)
 6. [Interactive Virtual Arduino Simulator](#-interactive-virtual-arduino-simulator)
-7. [How to Build Release APK (`.apk`)](#-how-to-build-release-apk-apk)
-8. [Hardware Deployment (Arduino Firmware)](#-hardware-deployment-arduino-firmware)
-9. [Phase 2: Bluetooth & ESP32 Wi-Fi Bridge](#-phase-2-bluetooth--esp32-wi-fi-bridge)
 
 ---
 
@@ -173,70 +170,6 @@ When you run the app on Android:
      [17:42:01.145] ⬅ [RX <- Arduino]: "ACK: Relay 1 ON"
      ```
 6. You can also tap any relay card or RGB color chip manually for rapid testing.
-
----
-
-## 🚀 How to Build Release APK (`.apk`)
-
-To generate a standalone release APK that you can transfer directly to an Android phone:
-
-### 1. Ensure Flutter is Installed
-Check that Flutter is in your system `PATH`:
-```bash
-flutter doctor
-```
-
-### 2. Fetch Dependencies
-Navigate to the repository root and run:
-```bash
-flutter pub get
-```
-
-### 3. Build the Release APK
-Run the official Flutter release build command:
-```bash
-flutter build apk --release
-```
-
-> **Target Output Path:**
-> Once compilation completes, your installation `.apk` is located at:
-> ```
-> build/app/outputs/flutter-apk/app-release.apk
-> ```
-> Send this file to your phone via USB, WhatsApp, or Google Drive, enable *"Install unknown apps"* on Android, and launch your voice assistant!
-
----
-
-## 🛠️ Hardware Deployment (Arduino Firmware)
-
-To run with real physical microcontrollers:
-1. Open the [arduino_firmware/voice_controller.ino](arduino_firmware/voice_controller.ino) sketch in the **Arduino IDE**.
-2. Select your board (**Tools > Board > Arduino Uno**).
-3. Connect your Arduino via USB and select the COM port.
-4. Click **Upload** (Ctrl + U).
-5. Open the Serial Monitor at **9600 Baud** to verify the boot message:
-   ```
-   [ARDUINO BOOT]: HVASSI Voice Controller Online. 9600 Baud.
-   ```
-
----
-
-## 📡 Phase 2: Bluetooth & ESP32 Wi-Fi Bridge
-
-The app is architected with a modular bridge pattern (`lib/services/hardware_bridge.dart`):
-
-### Option A: Bluetooth HC-05 / HM-10 (Classic SPP)
-1. Pair your Android phone with `HC-05` (Default PIN: `1234`).
-2. Uncomment `flutter_bluetooth_serial: ^0.4.0` in `pubspec.yaml`.
-3. Switch the top bar mode badge in the app to **HW (Hardware)**.
-
-### Option B: ESP32 Local Wi-Fi HTTP REST Server
-1. The app includes a pre-wired HTTP POST dispatcher transmitting commands to:
-   ```
-   POST http://<ESP32_IP>:80/command
-   Body: cmd=R1_ON
-   ```
-2. Simply configure the target ESP32 IP in the app settings modal sheet.
 
 ---
 
