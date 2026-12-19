@@ -26,10 +26,10 @@ const int PIN_RGB_GREEN = 5;
 const int PIN_RGB_BLUE = 6;
 
 // Logic level defining when an active-low relay module is energized (LOW for optocoupler relays)
-const int RELAY_ON = LOW;
+const int RELAY_ON = HIGH;
 
 // Logic level defining when an active-low relay module is de-energized (HIGH turns relay off)
-const int RELAY_OFF = HIGH;
+const int RELAY_OFF = LOW;
 
 // Buffer string storing incoming characters received from the serial stream
 String inputBuffer = "";

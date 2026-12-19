@@ -1,5 +1,7 @@
 // Imports core Flutter framework for material design components.
 import 'package:flutter/material.dart';
+// Imports asynchronous helpers such as unawaited for one-shot Bluetooth triggers.
+import 'dart:async';
 // Imports math library for sine wave calculations in the audio visualizer.
 import 'dart:math' as math;
 // Imports CustomScene model for user-defined voice aliases & scenes.
@@ -238,11 +240,17 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
     }
   }
 
-  // Opens modal sheet to toggle Simulation/Hardware mode, ESP32 settings, and Voice Reply (TTS).
+  // Opens modal sheet to toggle Simulation/Hardware mode, ESP32/Bluetooth settings, and Voice Reply (TTS).
   void _showModeSettingsDialog() {
     final ipController = TextEditingController(text: _hardwareBridge.esp32IpAddress);
     final portController = TextEditingController(text: _hardwareBridge.esp32Port.toString());
     Future<void>? routeCompleted;
+
+    if (_hardwareBridge.mode == BridgeMode.hardware &&
+        _hardwareBridge.transport == HardwareTransport.bluetooth) {
+      unawaited(_hardwareBridge.syncBluetoothStatus());
+      unawaited(_hardwareBridge.refreshPairedDevices());
+    }
 
     showModalBottomSheet(
       context: context,
@@ -251,57 +259,55 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24.0)),
       ),
-      builder: (context) {
-        routeCompleted ??= ModalRoute.of(context)?.completed;
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            final isHardware = _hardwareBridge.mode == BridgeMode.hardware;
-            final ttsEnabled = _feedbackService.voiceReplyEnabled;
-
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20.0,
-                14.0,
-                20.0,
-                20.0 + MediaQuery.of(context).viewInsets.bottom,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      builder: (sheetContext) {
+        routeCompleted ??= ModalRoute.of(sheetContext)?.completed;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            20.0,
+            14.0,
+            20.0,
+            20.0 + MediaQuery.of(sheetContext).viewInsets.bottom,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40.0,
+                    height: 4.0,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.18),
+                      borderRadius: BorderRadius.circular(2.0),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16.0),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Center(
-                      child: Container(
-                        width: 40.0,
-                        height: 4.0,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.18),
-                          borderRadius: BorderRadius.circular(2.0),
-                        ),
+                    const Text(
+                      'Hub Settings',
+                      style: TextStyle(
+                        color: Color(0xFFF8FAFC),
+                        fontSize: 17.0,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 16.0),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Hub Settings',
-                          style: TextStyle(
-                            color: Color(0xFFF8FAFC),
-                            fontSize: 17.0,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close, color: Color(0xFF94A3B8), size: 20.0),
-                          onPressed: () => Navigator.pop(context),
-                        ),
-                      ],
+                    IconButton(
+                      icon: const Icon(Icons.close, color: Color(0xFF94A3B8), size: 20.0),
+                      onPressed: () => Navigator.pop(sheetContext),
                     ),
-                    const SizedBox(height: 8.0),
+                  ],
+                ),
+                const SizedBox(height: 8.0),
 
-                    // Voice Reply (TTS) Toggle Card (OFF by default).
-                    Container(
+                // Voice Reply (TTS) Toggle Card (OFF by default).
+                StatefulBuilder(
+                  builder: (ttsContext, setSheetState) {
+                    final ttsEnabled = _feedbackService.voiceReplyEnabled;
+                    return Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 10.0),
                       decoration: BoxDecoration(
                         color: Colors.white.withOpacity(0.05),
@@ -354,169 +360,191 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
                             onChanged: (val) async {
                               _feedbackService.setVoiceReplyEnabled(val);
                               await _settingsService.saveVoiceReplyEnabled(val);
-                              setSheetState(() {});
-                              setState(() {});
+                              if (ttsContext.mounted) {
+                                setSheetState(() {});
+                              }
+                              if (mounted) {
+                                setState(() {});
+                              }
                             },
                           ),
                         ],
                       ),
-                    ),
-
-                    const SizedBox(height: 12.0),
-                    _buildModeOptionCard(
-                      title: 'Simulation Mode',
-                      subtitle: 'No physical hardware required, instant virtual response',
-                      icon: Icons.memory_rounded,
-                      accentColor: const Color(0xFF38BDF8),
-                      selected: _hardwareBridge.mode == BridgeMode.simulation,
-                      onTap: () async {
-                        _hardwareBridge.setMode(BridgeMode.simulation);
-                        await _settingsService.saveBridgeMode(BridgeMode.simulation);
-                        setSheetState(() {});
-                        setState(() {});
-                      },
-                    ),
-                    const SizedBox(height: 10.0),
-                    _buildModeOptionCard(
-                      title: 'Hardware Mode',
-                      subtitle: 'Sends commands via ESP32 Wi-Fi HTTP or HC-05 Bluetooth',
-                      icon: Icons.router_rounded,
-                      accentColor: const Color(0xFF10B981),
-                      selected: isHardware,
-                      onTap: () async {
-                        _hardwareBridge.setMode(BridgeMode.hardware);
-                        await _settingsService.saveBridgeMode(BridgeMode.hardware);
-                        setSheetState(() {});
-                        setState(() {});
-                      },
-                    ),
-                    if (isHardware) ...[
-                      const SizedBox(height: 16.0),
-                      const Text(
-                        'Transport & Endpoint',
-                        style: TextStyle(
-                          color: Color(0xFF94A3B8),
-                          fontSize: 12.0,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 8.0),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _buildTransportChip(
-                              label: 'Wi-Fi HTTP',
-                              icon: Icons.wifi,
-                              selected: _hardwareBridge.transport == HardwareTransport.wifiHttp,
-                              onTap: () async {
-                                _hardwareBridge.setTransport(HardwareTransport.wifiHttp);
-                                await _settingsService.saveTransport(HardwareTransport.wifiHttp);
-                                setSheetState(() {});
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 8.0),
-                          Expanded(
-                            child: _buildTransportChip(
-                              label: 'Bluetooth HC-05',
-                              icon: Icons.bluetooth,
-                              selected: _hardwareBridge.transport == HardwareTransport.bluetooth,
-                              onTap: () async {
-                                _hardwareBridge.setTransport(HardwareTransport.bluetooth);
-                                await _settingsService.saveTransport(HardwareTransport.bluetooth);
-                                setSheetState(() {});
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (_hardwareBridge.transport == HardwareTransport.wifiHttp) ...[
-                        const SizedBox(height: 12.0),
-                        Row(
-                          children: [
-                            Expanded(
-                              flex: 3,
-                              child: TextField(
-                                controller: ipController,
-                                style: const TextStyle(color: Color(0xFFF8FAFC), fontSize: 13.0),
-                                decoration: InputDecoration(
-                                  labelText: 'ESP32 IP Address',
-                                  labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12.0),
-                                  filled: true,
-                                  fillColor: Colors.white.withOpacity(0.05),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(14.0),
-                                    borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
-                                  ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(14.0),
-                                    borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
-                                  ),
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8.0),
-                            Expanded(
-                              flex: 1,
-                              child: TextField(
-                                controller: portController,
-                                keyboardType: TextInputType.number,
-                                style: const TextStyle(color: Color(0xFFF8FAFC), fontSize: 13.0),
-                                decoration: InputDecoration(
-                                  labelText: 'Port',
-                                  labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12.0),
-                                  filled: true,
-                                  fillColor: Colors.white.withOpacity(0.05),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(14.0),
-                                    borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
-                                  ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(14.0),
-                                    borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
-                                  ),
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
-                    const SizedBox(height: 18.0),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF5CE1E6),
-                          foregroundColor: const Color(0xFF0F131C),
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(vertical: 14.0),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16.0),
-                          ),
-                        ),
-                        onPressed: () async {
-                          if (_hardwareBridge.mode == BridgeMode.hardware &&
-                              _hardwareBridge.transport == HardwareTransport.wifiHttp) {
-                            final parsedPort = int.tryParse(portController.text.trim()) ?? 80;
-                            _hardwareBridge.setEsp32Ip(ipController.text, parsedPort);
-                            await _settingsService.saveEsp32Endpoint(
-                              ipController.text,
-                              parsedPort,
-                            );
-                          }
-                          if (context.mounted) Navigator.pop(context);
-                        },
-                        child: const Text('Save & Apply', style: TextStyle(fontWeight: FontWeight.w700)),
-                      ),
-                    ),
-                  ],
+                    );
+                  },
                 ),
-              ),
-            );
-          },
+
+                const SizedBox(height: 12.0),
+                AnimatedBuilder(
+                  animation: _hardwareBridge,
+                  builder: (context, _) {
+                    final isHardware = _hardwareBridge.mode == BridgeMode.hardware;
+                    final isBluetooth =
+                        _hardwareBridge.transport == HardwareTransport.bluetooth;
+
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildModeOptionCard(
+                          title: 'Simulation Mode',
+                          subtitle: 'No physical hardware required, instant virtual response',
+                          icon: Icons.memory_rounded,
+                          accentColor: const Color(0xFF38BDF8),
+                          selected: _hardwareBridge.mode == BridgeMode.simulation,
+                          onTap: () async {
+                            _hardwareBridge.setMode(BridgeMode.simulation);
+                            await _settingsService.saveBridgeMode(BridgeMode.simulation);
+                          },
+                        ),
+                        const SizedBox(height: 10.0),
+                        _buildModeOptionCard(
+                          title: 'Hardware Mode',
+                          subtitle: 'Sends commands via ESP32 Wi-Fi HTTP or HC-05 Bluetooth',
+                          icon: Icons.router_rounded,
+                          accentColor: const Color(0xFF10B981),
+                          selected: isHardware,
+                          onTap: () async {
+                            _hardwareBridge.setMode(BridgeMode.hardware);
+                            await _settingsService.saveBridgeMode(BridgeMode.hardware);
+                            if (_hardwareBridge.transport == HardwareTransport.bluetooth) {
+                              unawaited(_hardwareBridge.syncBluetoothStatus());
+                              unawaited(_hardwareBridge.refreshPairedDevices());
+                            }
+                          },
+                        ),
+                        if (isHardware) ...[
+                          const SizedBox(height: 16.0),
+                          const Text(
+                            'Transport & Endpoint',
+                            style: TextStyle(
+                              color: Color(0xFF94A3B8),
+                              fontSize: 12.0,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 8.0),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _buildTransportChip(
+                                  label: 'Wi-Fi HTTP',
+                                  icon: Icons.wifi,
+                                  selected: !isBluetooth,
+                                  onTap: () async {
+                                    _hardwareBridge.setTransport(HardwareTransport.wifiHttp);
+                                    await _settingsService.saveTransport(HardwareTransport.wifiHttp);
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8.0),
+                              Expanded(
+                                child: _buildTransportChip(
+                                  label: 'Bluetooth HC-05/06',
+                                  icon: Icons.bluetooth,
+                                  selected: isBluetooth,
+                                  onTap: () async {
+                                    _hardwareBridge.setTransport(HardwareTransport.bluetooth);
+                                    await _settingsService.saveTransport(HardwareTransport.bluetooth);
+                                    unawaited(_hardwareBridge.syncBluetoothStatus());
+                                    unawaited(_hardwareBridge.refreshPairedDevices());
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (!isBluetooth) ...[
+                            const SizedBox(height: 12.0),
+                            Row(
+                              children: [
+                                Expanded(
+                                  flex: 3,
+                                  child: TextField(
+                                    controller: ipController,
+                                    style: const TextStyle(color: Color(0xFFF8FAFC), fontSize: 13.0),
+                                    decoration: InputDecoration(
+                                      labelText: 'ESP32 IP Address',
+                                      labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12.0),
+                                      filled: true,
+                                      fillColor: Colors.white.withOpacity(0.05),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(14.0),
+                                        borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(14.0),
+                                        borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+                                      ),
+                                      contentPadding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8.0),
+                                Expanded(
+                                  flex: 1,
+                                  child: TextField(
+                                    controller: portController,
+                                    keyboardType: TextInputType.number,
+                                    style: const TextStyle(color: Color(0xFFF8FAFC), fontSize: 13.0),
+                                    decoration: InputDecoration(
+                                      labelText: 'Port',
+                                      labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12.0),
+                                      filled: true,
+                                      fillColor: Colors.white.withOpacity(0.05),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(14.0),
+                                        borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(14.0),
+                                        borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+                                      ),
+                                      contentPadding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ] else ...[
+                            const SizedBox(height: 12.0),
+                            _buildBluetoothControlsSection(),
+                          ],
+                        ],
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 18.0),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF5CE1E6),
+                      foregroundColor: const Color(0xFF0F131C),
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(vertical: 14.0),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16.0),
+                      ),
+                    ),
+                    onPressed: () async {
+                      if (_hardwareBridge.mode == BridgeMode.hardware &&
+                          _hardwareBridge.transport == HardwareTransport.wifiHttp) {
+                        final parsedPort = int.tryParse(portController.text.trim()) ?? 80;
+                        _hardwareBridge.setEsp32Ip(ipController.text, parsedPort);
+                        await _settingsService.saveEsp32Endpoint(
+                          ipController.text,
+                          parsedPort,
+                        );
+                      }
+                      if (sheetContext.mounted) Navigator.pop(sheetContext);
+                    },
+                    child: const Text('Save & Apply', style: TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ],
+            ),
+          ),
         );
       },
     ).whenComplete(() {
@@ -531,6 +559,354 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
         portController.dispose();
       }
     });
+  }
+
+  Widget _buildBluetoothControlsSection() {
+    final isConnected = _hardwareBridge.isBluetoothConnected;
+    final isConnecting = _hardwareBridge.isBluetoothConnecting;
+    final isLoading = _hardwareBridge.isLoadingPairedDevices;
+    final error = _hardwareBridge.bluetoothError;
+    final devices = _hardwareBridge.pairedDevices;
+    final connectedName = _hardwareBridge.connectedDeviceName;
+    final connectedAddress = _hardwareBridge.connectedDeviceAddress;
+    final isBusy = isConnecting || isLoading;
+
+    return Container(
+      padding: const EdgeInsets.all(12.0),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.04),
+        borderRadius: BorderRadius.circular(16.0),
+        border: Border.all(color: Colors.white.withOpacity(0.10)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Connection Status Row
+          Row(
+            children: [
+              if (isConnecting)
+                const SizedBox(
+                  width: 14.0,
+                  height: 14.0,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.0,
+                    color: Color(0xFF5CE1E6),
+                  ),
+                )
+              else
+                Container(
+                  width: 9.0,
+                  height: 9.0,
+                  decoration: BoxDecoration(
+                    color: isConnected
+                        ? const Color(0xFF10B981)
+                        : const Color(0xFF64748B),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              const SizedBox(width: 10.0),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isConnecting
+                          ? 'Connecting to Bluetooth device...'
+                          : isConnected
+                              ? 'Connected: ${connectedName ?? connectedAddress ?? 'Bluetooth Device'}'
+                              : 'Not connected',
+                      style: const TextStyle(
+                        color: Color(0xFFF8FAFC),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2.0),
+                    Text(
+                      isConnecting
+                          ? 'Opening RFCOMM SPP channel...'
+                          : isConnected
+                              ? (connectedAddress ?? '')
+                              : 'Select a paired HC-05 / HC-06 module',
+                      style: const TextStyle(
+                        color: Color(0xFF94A3B8),
+                        fontSize: 11.0,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (isConnected) ...[
+                const SizedBox(width: 8.0),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFF87171),
+                    side: BorderSide(color: const Color(0xFFF87171).withOpacity(0.45)),
+                    padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10.0),
+                    ),
+                  ),
+                  onPressed: isConnecting
+                      ? null
+                      : () => unawaited(_hardwareBridge.disconnectBluetooth()),
+                  child: const Text(
+                    'Disconnect',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ],
+          ),
+
+          if (error != null) ...[
+            const SizedBox(height: 10.0),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 8.0),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF59E0B).withOpacity(0.12),
+                borderRadius: BorderRadius.circular(12.0),
+                border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.40)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.warning_amber_rounded,
+                    color: Color(0xFFFBBF24),
+                    size: 16.0,
+                  ),
+                  const SizedBox(width: 8.0),
+                  Expanded(
+                    child: Text(
+                      error,
+                      style: const TextStyle(
+                        color: Color(0xFFFDE68A),
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6.0),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFFFBBF24),
+                      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: isBusy
+                        ? null
+                        : () => unawaited(_hardwareBridge.refreshPairedDevices()),
+                    child: Text(
+                      error.toLowerCase().contains('permission') ? 'Allow' : 'Retry',
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 10.0),
+          // Bonded Device Picker Header
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Paired Bluetooth Devices',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Color(0xFFCBD5E1),
+                    fontSize: 12.0,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8.0),
+              IconButton(
+                tooltip: 'Refresh',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32.0, minHeight: 32.0),
+                icon: const Icon(
+                  Icons.refresh_rounded,
+                  color: Color(0xFF94A3B8),
+                  size: 18.0,
+                ),
+                onPressed: isBusy
+                    ? null
+                    : () => unawaited(_hardwareBridge.refreshPairedDevices()),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6.0),
+
+          if (isLoading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 10.0),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 14.0,
+                    height: 14.0,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.0,
+                      color: Color(0xFF5CE1E6),
+                    ),
+                  ),
+                  SizedBox(width: 10.0),
+                  Flexible(
+                    child: Text(
+                      'Scanning paired devices...',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.0),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else if (devices.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6.0),
+              child: Text(
+                'No paired devices found. Pair HC-05 or HC-06 in Android Bluetooth settings, then tap Refresh.',
+                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+              ),
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 200.0),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: devices.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 6.0),
+                itemBuilder: (context, index) => _buildBluetoothDeviceRow(devices[index]),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBluetoothDeviceRow(BluetoothDeviceInfo device) {
+    final isConnecting = _hardwareBridge.isBluetoothConnecting;
+    final isLoading = _hardwareBridge.isLoadingPairedDevices;
+    final isThisConnected = _hardwareBridge.isBluetoothConnected &&
+        _hardwareBridge.connectedDeviceAddress == device.address;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 8.0),
+      decoration: BoxDecoration(
+        color: isThisConnected
+            ? const Color(0xFF10B981).withOpacity(0.10)
+            : Colors.white.withOpacity(0.03),
+        borderRadius: BorderRadius.circular(12.0),
+        border: Border.all(
+          color: isThisConnected
+              ? const Color(0xFF10B981).withOpacity(0.45)
+              : Colors.white.withOpacity(0.08),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        device.name,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFFF8FAFC),
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (device.isHcModule) ...[
+                      const SizedBox(width: 6.0),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981).withOpacity(0.18),
+                          borderRadius: BorderRadius.circular(6.0),
+                          border: Border.all(color: const Color(0xFF10B981).withOpacity(0.45)),
+                        ),
+                        child: const Text(
+                          'HC',
+                          style: TextStyle(
+                            color: Color(0xFF34D399),
+                            fontSize: 10.0,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2.0),
+                Text(
+                  device.address,
+                  style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.0),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8.0),
+          if (isThisConnected)
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFFF87171),
+                side: BorderSide(color: const Color(0xFFF87171).withOpacity(0.45)),
+                padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10.0),
+                ),
+              ),
+              onPressed: isConnecting
+                  ? null
+                  : () => unawaited(_hardwareBridge.disconnectBluetooth()),
+              child: const Text(
+                'Disconnect',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+              ),
+            )
+          else
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF10B981).withOpacity(0.20),
+                foregroundColor: const Color(0xFF34D399),
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10.0),
+                  side: BorderSide(color: const Color(0xFF10B981).withOpacity(0.45)),
+                ),
+              ),
+              onPressed: (isConnecting || isLoading)
+                  ? null
+                  : () => unawaited(
+                        _hardwareBridge.connectBluetooth(
+                          device.address,
+                          name: device.name,
+                        ),
+                      ),
+              child: const Text(
+                'Connect',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Widget _buildModeOptionCard({

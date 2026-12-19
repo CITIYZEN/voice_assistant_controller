@@ -2,6 +2,8 @@
 import 'dart:async';
 // Imports Flutter material library for Color classes and ChangeNotifier base class.
 import 'package:flutter/material.dart';
+// Imports Flutter services for MethodChannel communication with native Android Bluetooth SPP.
+import 'package:flutter/services.dart';
 // Imports the HTTP client package for transmitting commands to ESP32 Wi-Fi bridge.
 import 'package:http/http.dart' as http;
 
@@ -73,8 +75,61 @@ class SerialLogEntry {
   }
 }
 
+// Model representing a bonded Classic Bluetooth device (such as HC-05 or HC-06).
+class BluetoothDeviceInfo {
+  // Display name advertised by the Bluetooth device.
+  final String name;
+
+  // Hardware MAC address of the Bluetooth device.
+  final String address;
+
+  // True when the device name identifies an HC-05 or HC-06 SPP module.
+  final bool isHcModule;
+
+  const BluetoothDeviceInfo({
+    required this.name,
+    required this.address,
+    this.isHcModule = false,
+  });
+
+  factory BluetoothDeviceInfo.fromMap(Map<dynamic, dynamic> map) {
+    final rawName = map['name']?.toString().trim();
+    final safeName =
+        (rawName != null && rawName.isNotEmpty) ? rawName : 'Unknown Device';
+    final safeAddress = map['address']?.toString().trim() ?? '';
+    return BluetoothDeviceInfo(
+      name: safeName,
+      address: safeAddress,
+      isHcModule: map['isHcModule'] == true,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is BluetoothDeviceInfo &&
+        other.name == name &&
+        other.address == address &&
+        other.isHcModule == isHcModule;
+  }
+
+  @override
+  int get hashCode => Object.hash(name, address, isHcModule);
+}
+
 // HardwareBridge manages state synchronization, serial logging, and communication routing.
 class HardwareBridge extends ChangeNotifier {
+  // Native Android MethodChannel name for Classic Bluetooth SPP.
+  static const String bluetoothChannelName =
+      'com.citiyzen.voice_assistant_controller/bluetooth';
+
+  // Shared MethodChannel instance communicating with MainActivity.kt.
+  static const MethodChannel _bluetoothChannel =
+      MethodChannel(bluetoothChannelName);
+
+  // Tracks the latest HardwareBridge instance owning the incoming MethodChannel handler.
+  static HardwareBridge? _activeHandlerOwner;
+
   // Active operational mode (defaults to simulation mode for out-of-the-box operation).
   BridgeMode _mode = BridgeMode.simulation;
 
@@ -86,6 +141,19 @@ class HardwareBridge extends ChangeNotifier {
 
   // Configurable port number for the ESP32 HTTP server.
   int _esp32Port = 80;
+
+  // Bonded Classic Bluetooth devices returned by native Android.
+  List<BluetoothDeviceInfo> _pairedDevices = const [];
+
+  // Native Classic Bluetooth SPP link state.
+  bool _isBluetoothConnected = false;
+  bool _isBluetoothConnecting = false;
+  bool _isLoadingPairedDevices = false;
+  bool _isRequestingPermissions = false;
+  int _connectGeneration = 0;
+  String? _connectedDeviceName;
+  String? _connectedDeviceAddress;
+  String? _bluetoothError;
 
   // Current power state of Relay 1 (Living Room Light - Pin D7).
   bool _relay1On = false;
@@ -120,6 +188,12 @@ class HardwareBridge extends ChangeNotifier {
 
   // Constructor adding initial startup greeting to the serial monitor log.
   HardwareBridge() {
+    try {
+      _activeHandlerOwner = this;
+      _bluetoothChannel.setMethodCallHandler(_handleBluetoothMethodCall);
+    } catch (_) {
+      // Safe fallback when instantiated before a Flutter binding is initialized.
+    }
     // Appends initial system announcement log.
     _addLog('SYS', 'HVASSI Hardware Bridge initialized. Simulation Mode ACTIVE (9600 Baud).');
   }
@@ -156,6 +230,350 @@ class HardwareBridge extends ChangeNotifier {
 
   // Getter providing unmodifiable view of serial log entries.
   List<SerialLogEntry> get serialLogs => List.unmodifiable(_serialLogs);
+
+  // Getter providing unmodifiable view of bonded Classic Bluetooth devices.
+  List<BluetoothDeviceInfo> get pairedDevices => List.unmodifiable(_pairedDevices);
+
+  // Getter for active Bluetooth SPP connection state.
+  bool get isBluetoothConnected => _isBluetoothConnected;
+
+  // Getter indicating an active Bluetooth connection attempt.
+  bool get isBluetoothConnecting => _isBluetoothConnecting;
+
+  // Getter indicating bonded Bluetooth device discovery is in progress.
+  bool get isLoadingPairedDevices => _isLoadingPairedDevices;
+
+  // Getter for currently connected Bluetooth device name.
+  String? get connectedDeviceName => _connectedDeviceName;
+
+  // Getter for currently connected Bluetooth device MAC address.
+  String? get connectedDeviceAddress => _connectedDeviceAddress;
+
+  // Getter for the latest Bluetooth error or permission message.
+  String? get bluetoothError => _bluetoothError;
+
+  // Handles incoming MethodChannel callbacks from MainActivity.kt.
+  Future<dynamic> _handleBluetoothMethodCall(MethodCall call) async {
+    if (_disposed) return null;
+
+    switch (call.method) {
+      case 'onBluetoothRx':
+        final args = call.arguments;
+        final line = args is Map ? (args['line']?.toString().trim() ?? '') : '';
+        if (line.isNotEmpty) {
+          _triggerRxPulse();
+          _addLog('RX', '[RX <- Arduino]: "$line"');
+        }
+        return null;
+
+      case 'onBluetoothDisconnected':
+        final args = call.arguments;
+        final rawName = args is Map ? args['name']?.toString().trim() : null;
+        final name = (rawName != null && rawName.isNotEmpty) ? rawName : null;
+        final rawReason = args is Map ? args['reason']?.toString().trim() : null;
+        final reason = (rawReason != null && rawReason.isNotEmpty)
+            ? rawReason
+            : 'Connection lost';
+
+        if (!_isBluetoothConnected &&
+            !_isBluetoothConnecting &&
+            _connectedDeviceAddress == null) {
+          return null;
+        }
+
+        _isBluetoothConnected = false;
+        _isBluetoothConnecting = false;
+        _connectedDeviceName = null;
+        _connectedDeviceAddress = null;
+        _bluetoothError = reason;
+        _addLog(
+          'SYS',
+          '[Bluetooth Bridge]: Disconnected${name != null ? " from $name" : ""} ($reason).',
+        );
+        notifyListeners();
+        return null;
+
+      default:
+        return null;
+    }
+  }
+
+  // Requests Android runtime Bluetooth permissions via MainActivity.kt.
+  Future<bool> requestBluetoothPermissions() async {
+    if (_disposed ||
+        _isRequestingPermissions ||
+        _isLoadingPairedDevices ||
+        _isBluetoothConnecting) {
+      return false;
+    }
+
+    _isRequestingPermissions = true;
+    try {
+      final granted =
+          await _bluetoothChannel.invokeMethod<bool>('requestPermissions') ==
+              true;
+      if (_disposed) return false;
+
+      if (granted) {
+        _bluetoothError = null;
+        notifyListeners();
+        return true;
+      } else {
+        _bluetoothError = 'Bluetooth permission denied.';
+        _addLog('SYS', '[Bluetooth Bridge]: $_bluetoothError');
+        notifyListeners();
+        return false;
+      }
+    } on PlatformException catch (e) {
+      if (_disposed) return false;
+      final msg = e.message?.trim();
+      _bluetoothError = (msg != null && msg.isNotEmpty)
+          ? msg
+          : 'Bluetooth permission denied.';
+      _addLog('SYS', '[Bluetooth Bridge]: $_bluetoothError');
+      notifyListeners();
+      return false;
+    } on MissingPluginException {
+      if (_disposed) return false;
+      _bluetoothError = null;
+      _addLog(
+        'SYS',
+        '[Bluetooth Bridge]: Native Bluetooth channel unavailable.',
+      );
+      notifyListeners();
+      return false;
+    } finally {
+      _isRequestingPermissions = false;
+    }
+  }
+
+  // Loads bonded Classic Bluetooth devices (HC-05 / HC-06 prioritized) from native Android.
+  Future<List<BluetoothDeviceInfo>> refreshPairedDevices() async {
+    if (_disposed) return const [];
+    if (_isLoadingPairedDevices ||
+        _isRequestingPermissions ||
+        _isBluetoothConnecting) {
+      return pairedDevices;
+    }
+
+    _isLoadingPairedDevices = true;
+    _bluetoothError = null;
+    notifyListeners();
+
+    try {
+      final rawList =
+          await _bluetoothChannel.invokeMethod<List<dynamic>>('getPairedDevices');
+      if (_disposed) return const [];
+
+      final devices = <BluetoothDeviceInfo>[];
+      if (rawList != null) {
+        for (final item in rawList) {
+          if (item is Map) {
+            final info = BluetoothDeviceInfo.fromMap(item);
+            if (info.address.isNotEmpty) {
+              devices.add(info);
+            }
+          }
+        }
+      }
+      _pairedDevices = devices;
+      _bluetoothError = null;
+      _addLog(
+        'SYS',
+        '[Bluetooth Bridge]: Found ${_pairedDevices.length} paired Bluetooth device(s).',
+      );
+    } on PlatformException catch (e) {
+      if (_disposed) return const [];
+      _pairedDevices = const [];
+      final msg = e.message?.trim();
+      _bluetoothError = (msg != null && msg.isNotEmpty)
+          ? msg
+          : 'Failed to load paired Bluetooth devices.';
+      _addLog('SYS', '[Bluetooth Bridge Error]: $_bluetoothError');
+    } on MissingPluginException {
+      if (_disposed) return const [];
+      _pairedDevices = const [];
+      _bluetoothError = null;
+      _addLog(
+        'SYS',
+        '[Bluetooth Bridge]: Native Bluetooth channel unavailable.',
+      );
+    } finally {
+      if (!_disposed) {
+        _isLoadingPairedDevices = false;
+        notifyListeners();
+      }
+    }
+
+    return _disposed ? const [] : pairedDevices;
+  }
+
+  // Connects to a bonded Classic Bluetooth device over RFCOMM SPP.
+  Future<bool> connectBluetooth(String address, {String? name}) async {
+    if (_disposed) return false;
+
+    final trimmedAddress = address.trim();
+    if (trimmedAddress.isEmpty) {
+      _bluetoothError = 'Missing Bluetooth device MAC address.';
+      notifyListeners();
+      return false;
+    }
+
+    if (_isBluetoothConnecting ||
+        _isLoadingPairedDevices ||
+        _isRequestingPermissions) {
+      return false;
+    }
+
+    final generation = ++_connectGeneration;
+    _isBluetoothConnecting = true;
+    _bluetoothError = null;
+    notifyListeners();
+
+    try {
+      final result = await _bluetoothChannel.invokeMethod<Map<dynamic, dynamic>>(
+        'connect',
+        {'address': trimmedAddress},
+      );
+
+      if (_disposed || generation != _connectGeneration) {
+        if (result != null && result['connected'] == true) {
+          try {
+            unawaited(
+              _bluetoothChannel
+                  .invokeMethod<bool>('disconnect')
+                  .then<bool>((value) => value ?? false)
+                  .catchError((_) => false),
+            );
+          } catch (_) {}
+        }
+        return false;
+      }
+
+      if (result != null && result['connected'] == true) {
+        _isBluetoothConnected = true;
+        final resName = result['name']?.toString().trim();
+        final fallbackName = name?.trim();
+        _connectedDeviceName = (resName != null && resName.isNotEmpty)
+            ? resName
+            : ((fallbackName != null && fallbackName.isNotEmpty)
+                ? fallbackName
+                : trimmedAddress);
+        final resAddress = result['address']?.toString().trim();
+        _connectedDeviceAddress = (resAddress != null && resAddress.isNotEmpty)
+            ? resAddress
+            : trimmedAddress;
+        _bluetoothError = null;
+        _addLog(
+          'SYS',
+          '[Bluetooth Bridge]: Connected to $_connectedDeviceName ($_connectedDeviceAddress) via SPP.',
+        );
+        return true;
+      } else {
+        _isBluetoothConnected = false;
+        _connectedDeviceName = null;
+        _connectedDeviceAddress = null;
+        _bluetoothError = 'Bluetooth connection failed.';
+        _addLog('SYS', '[Bluetooth Bridge Error]: $_bluetoothError');
+        return false;
+      }
+    } on PlatformException catch (e) {
+      if (!_disposed && generation == _connectGeneration) {
+        _isBluetoothConnected = false;
+        _connectedDeviceName = null;
+        _connectedDeviceAddress = null;
+        final msg = e.message?.trim();
+        _bluetoothError = (msg != null && msg.isNotEmpty)
+            ? msg
+            : 'Failed to connect to $trimmedAddress.';
+        _addLog('SYS', '[Bluetooth Bridge Error]: $_bluetoothError');
+      }
+      return false;
+    } on MissingPluginException {
+      if (!_disposed && generation == _connectGeneration) {
+        _isBluetoothConnected = false;
+        _connectedDeviceName = null;
+        _connectedDeviceAddress = null;
+        _bluetoothError = null;
+        _addLog(
+          'SYS',
+          '[Bluetooth Bridge]: Native Bluetooth channel unavailable.',
+        );
+      }
+      return false;
+    } finally {
+      if (!_disposed && generation == _connectGeneration) {
+        _isBluetoothConnecting = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  // Closes any active Classic Bluetooth SPP connection.
+  Future<void> disconnectBluetooth() async {
+    if (_disposed) return;
+
+    ++_connectGeneration;
+    try {
+      await _bluetoothChannel.invokeMethod<bool>('disconnect');
+    } on MissingPluginException {
+      // Safe no-op in unit/widget tests without native plugin handler.
+    } on PlatformException {
+      // Ensure local connection state still clears cleanly.
+    }
+
+    if (_disposed) return;
+    _isBluetoothConnected = false;
+    _isBluetoothConnecting = false;
+    _connectedDeviceName = null;
+    _connectedDeviceAddress = null;
+    _bluetoothError = null;
+    _addLog('SYS', '[Bluetooth Bridge]: Disconnected.');
+    notifyListeners();
+  }
+
+  // Synchronizes local connection state with the native Android RFCOMM socket.
+  Future<bool> syncBluetoothStatus() async {
+    if (_disposed || _isBluetoothConnecting) {
+      return _isBluetoothConnected;
+    }
+
+    final generation = _connectGeneration;
+    try {
+      final result = await _bluetoothChannel
+          .invokeMethod<Map<dynamic, dynamic>>('getConnectionStatus');
+      if (_disposed ||
+          _isBluetoothConnecting ||
+          generation != _connectGeneration) {
+        return _isBluetoothConnected;
+      }
+
+      if (result != null) {
+        final connected = result['connected'] == true;
+        _isBluetoothConnected = connected;
+        if (connected) {
+          final resName = result['name']?.toString().trim();
+          final resAddress = result['address']?.toString().trim();
+          _connectedDeviceName = (resName != null && resName.isNotEmpty)
+              ? resName
+              : resAddress;
+          _connectedDeviceAddress =
+              (resAddress != null && resAddress.isNotEmpty) ? resAddress : null;
+          _bluetoothError = null;
+        } else {
+          _connectedDeviceName = null;
+          _connectedDeviceAddress = null;
+        }
+        notifyListeners();
+      }
+    } on MissingPluginException {
+      // Safe no-op in unit/widget tests without native plugin handler.
+    } on PlatformException {
+      // Safe no-op if native query fails transiently.
+    }
+
+    return _isBluetoothConnected;
+  }
 
   // Switches between Simulation Mode and Hardware Mode.
   void setMode(BridgeMode newMode) {
@@ -375,9 +793,40 @@ class HardwareBridge extends ChangeNotifier {
         _addLog('SYS', '[Bridge Network Error]: Cannot reach $url ($e)');
       }
     } else {
-      // Bluetooth Classic HC-05 SPP branch (Pre-wired for Phase 2 integration).
-      // Transmits rawHardwarePayload containing real newline byte '\n' to the UART stream.
-      _addLog('SYS', '[Bluetooth Bridge]: Transmitting "$token\\n" (${rawHardwarePayload.codeUnits.length} bytes) via HC-05 SPP...');
+      // Bluetooth Classic HC-05 / HC-06 SPP branch.
+      if (!_isBluetoothConnected) {
+        _addLog(
+          'SYS',
+          '[Bluetooth Bridge]: Not connected to HC-05 / HC-06. Connect in Hub Settings to send "$token".',
+        );
+        return;
+      }
+
+      try {
+        await _bluetoothChannel.invokeMethod<int>(
+          'send',
+          {'payload': rawHardwarePayload},
+        );
+      } on PlatformException catch (e) {
+        if (_disposed) return;
+        if (e.code == 'NOT_CONNECTED' || e.code == 'SEND_FAILED') {
+          _isBluetoothConnected = false;
+          _connectedDeviceName = null;
+          _connectedDeviceAddress = null;
+        }
+        final msg = e.message?.trim();
+        _bluetoothError = (msg != null && msg.isNotEmpty)
+            ? msg
+            : 'Bluetooth send failed.';
+        _addLog('SYS', '[Bluetooth Bridge Error]: $_bluetoothError');
+        notifyListeners();
+      } on MissingPluginException {
+        if (_disposed) return;
+        _addLog(
+          'SYS',
+          '[Bluetooth Bridge]: Native Bluetooth channel unavailable.',
+        );
+      }
     }
   }
 
@@ -517,11 +966,28 @@ class HardwareBridge extends ChangeNotifier {
 
   @override
   void dispose() {
+    ++_connectGeneration;
     _disposed = true;
     _txPulseTimer?.cancel();
     _txPulseTimer = null;
     _rxPulseTimer?.cancel();
     _rxPulseTimer = null;
+    if (identical(_activeHandlerOwner, this)) {
+      _activeHandlerOwner = null;
+      try {
+        _bluetoothChannel.setMethodCallHandler(null);
+      } catch (_) {}
+    }
+    if (_isBluetoothConnected || _isBluetoothConnecting) {
+      try {
+        unawaited(
+          _bluetoothChannel
+              .invokeMethod<bool>('disconnect')
+              .then<bool>((value) => value ?? false)
+              .catchError((_) => false),
+        );
+      } catch (_) {}
+    }
     super.dispose();
   }
 }

@@ -21,8 +21,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
 
-    <!-- Location permission required on Android 6 to 11 to scan for Bluetooth devices -->
+    <!-- Location permissions required on Android 6 to 11 to scan/access Bluetooth devices -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <!-- Queries block required for Android 11+ (API 30+) package visibility to discover Speech Recognizer services -->
     <queries>
