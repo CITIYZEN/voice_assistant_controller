@@ -66,6 +66,7 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
   final SettingsService _settingsService = SettingsService();
   final VoiceFeedbackService _feedbackService = VoiceFeedbackService();
   final PageController _pageController = PageController();
+  StreamSubscription<HardwareStateSnapshot>? _stateSyncSubscription;
 
   late AnimationController _pulseController;
   late AnimationController _waveformController;
@@ -92,6 +93,7 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
     );
 
     _hardwareBridge.addListener(_onBridgeStateChanged);
+    _stateSyncSubscription = _hardwareBridge.stateUpdates.listen(_onHardwareStateSynced);
     _setupSpeechCallbacks();
     _loadPersistedSettings();
     _speechService.initialize();
@@ -116,6 +118,13 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
   }
 
   void _onBridgeStateChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _onHardwareStateSynced(HardwareStateSnapshot state) {
+    _hardwareBridge.applySyncedState(state);
     if (mounted) {
       setState(() {});
     }
@@ -174,6 +183,8 @@ class _VoiceAssistantHomeScreenState extends State<VoiceAssistantHomeScreen>
 
   @override
   void dispose() {
+    _stateSyncSubscription?.cancel();
+    _stateSyncSubscription = null;
     _hardwareBridge.removeListener(_onBridgeStateChanged);
     _pageController.dispose();
     _pulseController.dispose();

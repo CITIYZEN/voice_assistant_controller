@@ -37,6 +37,12 @@ String inputBuffer = "";
 // Flag indicating whether dynamic rainbow cycle party mode is currently active
 bool isPartyModeActive = false;
 
+// Last-active state tracking variables for STATUS sync on reconnect
+bool r1State = false;
+bool r2State = false;
+bool r3State = false;
+const char* rgbMode = "OFF";
+
 // Tracks elapsed time in milliseconds for non-blocking rainbow color cycling
 unsigned long lastColorUpdate = 0;
 
@@ -135,12 +141,14 @@ void processCommand(String command) {
   if (command == "R1_ON") {
     // Energizes Relay 1
     digitalWrite(PIN_RELAY_1, RELAY_ON);
+    r1State = true;
     // Sends acknowledgment string matching Flutter app parser
     Serial.println(F("ACK: Relay 1 ON"));
   }
   else if (command == "R1_OFF") {
     // De-energizes Relay 1
     digitalWrite(PIN_RELAY_1, RELAY_OFF);
+    r1State = false;
     // Sends acknowledgment string
     Serial.println(F("ACK: Relay 1 OFF"));
   }
@@ -151,12 +159,14 @@ void processCommand(String command) {
   else if (command == "R2_ON") {
     // Energizes Relay 2
     digitalWrite(PIN_RELAY_2, RELAY_ON);
+    r2State = true;
     // Sends acknowledgment string
     Serial.println(F("ACK: Relay 2 ON"));
   }
   else if (command == "R2_OFF") {
     // De-energizes Relay 2
     digitalWrite(PIN_RELAY_2, RELAY_OFF);
+    r2State = false;
     // Sends acknowledgment string
     Serial.println(F("ACK: Relay 2 OFF"));
   }
@@ -167,12 +177,14 @@ void processCommand(String command) {
   else if (command == "R3_ON") {
     // Energizes Relay 3
     digitalWrite(PIN_RELAY_3, RELAY_ON);
+    r3State = true;
     // Sends acknowledgment string
     Serial.println(F("ACK: Relay 3 ON"));
   }
   else if (command == "R3_OFF") {
     // De-energizes Relay 3
     digitalWrite(PIN_RELAY_3, RELAY_OFF);
+    r3State = false;
     // Sends acknowledgment string
     Serial.println(F("ACK: Relay 3 OFF"));
   }
@@ -185,6 +197,7 @@ void processCommand(String command) {
     isPartyModeActive = false;
     // Sets color to full Red
     setRgbColor(255, 0, 0);
+    rgbMode = "RED";
     // Sends acknowledgment
     Serial.println(F("ACK: RGB RED"));
   }
@@ -193,6 +206,7 @@ void processCommand(String command) {
     isPartyModeActive = false;
     // Sets color to full Green
     setRgbColor(0, 255, 0);
+    rgbMode = "GREEN";
     // Sends acknowledgment
     Serial.println(F("ACK: RGB GREEN"));
   }
@@ -201,6 +215,7 @@ void processCommand(String command) {
     isPartyModeActive = false;
     // Sets color to full Blue
     setRgbColor(0, 0, 255);
+    rgbMode = "BLUE";
     // Sends acknowledgment
     Serial.println(F("ACK: RGB BLUE"));
   }
@@ -209,12 +224,14 @@ void processCommand(String command) {
     isPartyModeActive = false;
     // Sets color to balanced White
     setRgbColor(255, 255, 255);
+    rgbMode = "WHITE";
     // Sends acknowledgment
     Serial.println(F("ACK: RGB WHITE"));
   }
   else if (command == "RGB_CYCLE") {
     // Activates dynamic party mode rainbow cycling
     isPartyModeActive = true;
+    rgbMode = "CYCLE";
     // Sends acknowledgment
     Serial.println(F("ACK: RGB CYCLE"));
   }
@@ -223,6 +240,7 @@ void processCommand(String command) {
     isPartyModeActive = false;
     // Extinguishes all RGB channels
     setRgbColor(0, 0, 0);
+    rgbMode = "OFF";
     // Sends acknowledgment
     Serial.println(F("ACK: RGB OFF"));
   }
@@ -237,8 +255,12 @@ void processCommand(String command) {
     digitalWrite(PIN_RELAY_1, RELAY_ON);
     digitalWrite(PIN_RELAY_2, RELAY_ON);
     digitalWrite(PIN_RELAY_3, RELAY_ON);
+    r1State = true;
+    r2State = true;
+    r3State = true;
     // Sets RGB to bright ambient white
     setRgbColor(255, 255, 255);
+    rgbMode = "WHITE";
     // Sends master acknowledgment
     Serial.println(F("ACK: ALL RELAYS ON"));
   }
@@ -249,10 +271,28 @@ void processCommand(String command) {
     digitalWrite(PIN_RELAY_1, RELAY_OFF);
     digitalWrite(PIN_RELAY_2, RELAY_OFF);
     digitalWrite(PIN_RELAY_3, RELAY_OFF);
+    r1State = false;
+    r2State = false;
+    r3State = false;
     // Extinguishes RGB mood light
     setRgbColor(0, 0, 0);
+    rgbMode = "OFF";
     // Sends master acknowledgment
     Serial.println(F("ACK: ALL RELAYS OFF"));
+  }
+
+  // =========================================================================
+  // STATUS QUERY: REPORTS LAST-ACTIVE STATE ON RECONNECT
+  // =========================================================================
+  else if (command == "STATUS") {
+    Serial.print(F("STATE:R1="));
+    Serial.print(r1State ? 1 : 0);
+    Serial.print(F(",R2="));
+    Serial.print(r2State ? 1 : 0);
+    Serial.print(F(",R3="));
+    Serial.print(r3State ? 1 : 0);
+    Serial.print(F(",RGB="));
+    Serial.println(rgbMode);
   }
 
   // Handler for unrecognized tokens

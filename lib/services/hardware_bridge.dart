@@ -117,6 +117,128 @@ class BluetoothDeviceInfo {
   int get hashCode => Object.hash(name, address, isHcModule);
 }
 
+// Snapshot of last-active hardware state reported by the Arduino STATUS command.
+class HardwareStateSnapshot {
+  final bool relay1On;
+  final bool relay2On;
+  final bool relay3On;
+  final RgbMode rgbMode;
+
+  const HardwareStateSnapshot({
+    required this.relay1On,
+    required this.relay2On,
+    required this.relay3On,
+    required this.rgbMode,
+  });
+
+  // Parses "STATE:R1=<0|1>,R2=<0|1>,R3=<0|1>,RGB=<OFF|RED|GREEN|BLUE|WHITE|CYCLE>".
+  static HardwareStateSnapshot? tryParse(String line) {
+    final trimmed = line.trim();
+    if (!trimmed.toUpperCase().startsWith('STATE:')) {
+      return null;
+    }
+
+    final payload = trimmed.substring(6).trim();
+    if (payload.isEmpty) return null;
+
+    bool? r1;
+    bool? r2;
+    bool? r3;
+    RgbMode? rgb;
+
+    for (final rawPair in payload.split(',')) {
+      final pair = rawPair.trim();
+      final eqIndex = pair.indexOf('=');
+      if (eqIndex <= 0 || eqIndex == pair.length - 1) {
+        return null;
+      }
+
+      final key = pair.substring(0, eqIndex).trim().toUpperCase();
+      final value = pair.substring(eqIndex + 1).trim().toUpperCase();
+
+      switch (key) {
+        case 'R1':
+          if (value == '1') {
+            r1 = true;
+          } else if (value == '0') {
+            r1 = false;
+          } else {
+            return null;
+          }
+          break;
+        case 'R2':
+          if (value == '1') {
+            r2 = true;
+          } else if (value == '0') {
+            r2 = false;
+          } else {
+            return null;
+          }
+          break;
+        case 'R3':
+          if (value == '1') {
+            r3 = true;
+          } else if (value == '0') {
+            r3 = false;
+          } else {
+            return null;
+          }
+          break;
+        case 'RGB':
+          switch (value) {
+            case 'OFF':
+              rgb = RgbMode.off;
+              break;
+            case 'RED':
+              rgb = RgbMode.red;
+              break;
+            case 'GREEN':
+              rgb = RgbMode.green;
+              break;
+            case 'BLUE':
+              rgb = RgbMode.blue;
+              break;
+            case 'WHITE':
+              rgb = RgbMode.white;
+              break;
+            case 'CYCLE':
+              rgb = RgbMode.cycle;
+              break;
+            default:
+              return null;
+          }
+          break;
+        default:
+          break;
+      }
+    }
+
+    if (r1 == null || r2 == null || r3 == null || rgb == null) {
+      return null;
+    }
+
+    return HardwareStateSnapshot(
+      relay1On: r1,
+      relay2On: r2,
+      relay3On: r3,
+      rgbMode: rgb,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is HardwareStateSnapshot &&
+        other.relay1On == relay1On &&
+        other.relay2On == relay2On &&
+        other.relay3On == relay3On &&
+        other.rgbMode == rgbMode;
+  }
+
+  @override
+  int get hashCode => Object.hash(relay1On, relay2On, relay3On, rgbMode);
+}
+
 // HardwareBridge manages state synchronization, serial logging, and communication routing.
 class HardwareBridge extends ChangeNotifier {
   // Native Android MethodChannel name for Classic Bluetooth SPP.
@@ -182,6 +304,13 @@ class HardwareBridge extends ChangeNotifier {
 
   // History list of serial monitor log entries.
   final List<SerialLogEntry> _serialLogs = [];
+
+  // Broadcast stream emitting parsed Arduino STATE snapshots for UI synchronization.
+  final StreamController<HardwareStateSnapshot> _stateUpdateController =
+      StreamController<HardwareStateSnapshot>.broadcast();
+
+  // Most recently parsed hardware state snapshot from an Arduino STATE: line.
+  HardwareStateSnapshot? _lastSyncedState;
 
   // Maximum number of entries kept in memory to prevent performance degradation.
   static const int _maxLogHistory = 300;
@@ -252,6 +381,32 @@ class HardwareBridge extends ChangeNotifier {
   // Getter for the latest Bluetooth error or permission message.
   String? get bluetoothError => _bluetoothError;
 
+  // Broadcast stream emitting parsed Arduino STATE:... updates on reconnect or STATUS response.
+  Stream<HardwareStateSnapshot> get stateUpdates => _stateUpdateController.stream;
+
+  // Getter for the most recently parsed Arduino STATE snapshot.
+  HardwareStateSnapshot? get lastSyncedState => _lastSyncedState;
+
+  // Syncs local relay and RGB states from an Arduino STATE snapshot without sending commands back.
+  void applySyncedState(HardwareStateSnapshot state) {
+    if (_disposed) return;
+
+    final changed = _relay1On != state.relay1On ||
+        _relay2On != state.relay2On ||
+        _relay3On != state.relay3On ||
+        _rgbMode != state.rgbMode;
+
+    _relay1On = state.relay1On;
+    _relay2On = state.relay2On;
+    _relay3On = state.relay3On;
+    _rgbMode = state.rgbMode;
+    _lastSyncedState = state;
+
+    if (changed) {
+      notifyListeners();
+    }
+  }
+
   // Handles incoming MethodChannel callbacks from MainActivity.kt.
   Future<dynamic> _handleBluetoothMethodCall(MethodCall call) async {
     if (_disposed) return null;
@@ -263,6 +418,13 @@ class HardwareBridge extends ChangeNotifier {
         if (line.isNotEmpty) {
           _triggerRxPulse();
           _addLog('RX', '[RX <- Arduino]: "$line"');
+          final parsedState = HardwareStateSnapshot.tryParse(line);
+          if (parsedState != null) {
+            applySyncedState(parsedState);
+            if (!_stateUpdateController.isClosed) {
+              _stateUpdateController.add(parsedState);
+            }
+          }
         }
         return null;
 
@@ -468,6 +630,7 @@ class HardwareBridge extends ChangeNotifier {
           'SYS',
           '[Bluetooth Bridge]: Connected to $_connectedDeviceName ($_connectedDeviceAddress) via SPP.',
         );
+        await _sendStatusQuery(generation);
         return true;
       } else {
         _isBluetoothConnected = false;
@@ -549,6 +712,7 @@ class HardwareBridge extends ChangeNotifier {
       }
 
       if (result != null) {
+        final wasConnected = _isBluetoothConnected;
         final connected = result['connected'] == true;
         _isBluetoothConnected = connected;
         if (connected) {
@@ -565,6 +729,9 @@ class HardwareBridge extends ChangeNotifier {
           _connectedDeviceAddress = null;
         }
         notifyListeners();
+        if (!wasConnected && connected) {
+          await _sendStatusQuery(generation);
+        }
       }
     } on MissingPluginException {
       // Safe no-op in unit/widget tests without native plugin handler.
@@ -573,6 +740,31 @@ class HardwareBridge extends ChangeNotifier {
     }
 
     return _isBluetoothConnected;
+  }
+
+  // Sends STATUS\n over Bluetooth SPP to retrieve last-active relay/RGB states from Arduino.
+  Future<void> _sendStatusQuery(int generation) async {
+    if (_disposed || !_isBluetoothConnected || generation != _connectGeneration) {
+      return;
+    }
+
+    try {
+      _addLog('TX', '[TX -> Arduino]: "STATUS\\n"');
+      _triggerTxPulse();
+      await _bluetoothChannel.invokeMethod<int>(
+        'send',
+        {'payload': 'STATUS\n'},
+      );
+    } on PlatformException catch (e) {
+      if (_disposed || generation != _connectGeneration) return;
+      final msg = e.message?.trim();
+      _addLog(
+        'SYS',
+        '[Bluetooth Bridge]: Status sync query failed${(msg != null && msg.isNotEmpty) ? " ($msg)" : ""}.',
+      );
+    } on MissingPluginException {
+      // Safe no-op in unit/widget tests without native plugin handler.
+    }
   }
 
   // Switches between Simulation Mode and Hardware Mode.
@@ -972,6 +1164,9 @@ class HardwareBridge extends ChangeNotifier {
     _txPulseTimer = null;
     _rxPulseTimer?.cancel();
     _rxPulseTimer = null;
+    if (!_stateUpdateController.isClosed) {
+      unawaited(_stateUpdateController.close());
+    }
     if (identical(_activeHandlerOwner, this)) {
       _activeHandlerOwner = null;
       try {

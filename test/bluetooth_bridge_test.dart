@@ -245,8 +245,10 @@ void main() {
       expect(bridge.connectedDeviceName, 'HC-06');
       expect(bridge.connectedDeviceAddress, '00:14:03:05:59:12');
       expect(bridge.bluetoothError, isNull);
-      expect(calls.last.method, 'connect');
-      expect(calls.last.arguments, {'address': '00:14:03:05:59:12'});
+      expect(calls[calls.length - 2].method, 'connect');
+      expect(calls[calls.length - 2].arguments, {'address': '00:14:03:05:59:12'});
+      expect(calls.last.method, 'send');
+      expect(calls.last.arguments, {'payload': 'STATUS\n'});
 
       // Switch to hardware + Bluetooth and send R1_ON -> exact '\n' termination
       bridge.setMode(BridgeMode.hardware);
@@ -832,6 +834,189 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Hub Settings'), findsNothing);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Last-Active-State Sync on Reconnect (STATUS / STATE)', () {
+    test('HardwareStateSnapshot.tryParse parses valid STATE lines and ignores invalid lines', () {
+      final parsed = HardwareStateSnapshot.tryParse(
+        'STATE:R1=1,R2=0,R3=1,RGB=CYCLE',
+      );
+      expect(
+        parsed,
+        const HardwareStateSnapshot(
+          relay1On: true,
+          relay2On: false,
+          relay3On: true,
+          rgbMode: RgbMode.cycle,
+        ),
+      );
+
+      final lowerCase = HardwareStateSnapshot.tryParse(
+        ' state: r1=0, r2=1, r3=0, rgb=blue ',
+      );
+      expect(
+        lowerCase,
+        const HardwareStateSnapshot(
+          relay1On: false,
+          relay2On: true,
+          relay3On: false,
+          rgbMode: RgbMode.blue,
+        ),
+      );
+
+      expect(HardwareStateSnapshot.tryParse('ACK: Relay 1 ON'), isNull);
+      expect(HardwareStateSnapshot.tryParse('STATE:R1=2,R2=0,R3=0,RGB=OFF'), isNull);
+      expect(HardwareStateSnapshot.tryParse('STATE:R1=1,R2=0,R3=1,RGB=PURPLE'), isNull);
+      expect(HardwareStateSnapshot.tryParse('STATE:R1=1,R2=0'), isNull);
+    });
+
+    test('connectBluetooth sends STATUS\\n and incoming STATE updates HardwareBridge without re-sending commands', () async {
+      final sentPayloads = <String>[];
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(bluetoothChannel, (call) async {
+        switch (call.method) {
+          case 'connect':
+            return {
+              'connected': true,
+              'name': 'HC-06',
+              'address': '00:14:03:05:59:12',
+            };
+          case 'send':
+            final payload = (call.arguments as Map)['payload'] as String;
+            sentPayloads.add(payload);
+            return payload.length;
+          case 'disconnect':
+            return true;
+        }
+        return null;
+      });
+
+      final bridge = HardwareBridge();
+      addTearDown(bridge.dispose);
+
+      final receivedStates = <HardwareStateSnapshot>[];
+      final sub = bridge.stateUpdates.listen(receivedStates.add);
+      addTearDown(sub.cancel);
+
+      expect(await bridge.connectBluetooth('00:14:03:05:59:12'), isTrue);
+      expect(sentPayloads, ['STATUS\n']);
+
+      // Simulate Arduino replying to STATUS with last-active hardware state
+      await simulateNativeCallback(
+        'onBluetoothRx',
+        {'line': 'STATE:R1=1,R2=1,R3=0,RGB=RED'},
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(bridge.relay1On, isTrue);
+      expect(bridge.relay2On, isTrue);
+      expect(bridge.relay3On, isFalse);
+      expect(bridge.rgbMode, RgbMode.red);
+      expect(
+        bridge.lastSyncedState,
+        const HardwareStateSnapshot(
+          relay1On: true,
+          relay2On: true,
+          relay3On: false,
+          rgbMode: RgbMode.red,
+        ),
+      );
+      expect(receivedStates, hasLength(1));
+      expect(receivedStates.first, bridge.lastSyncedState);
+      // Confirm no commands were sent back to Arduino during state sync
+      expect(sentPayloads, ['STATUS\n']);
+
+      await Future<void>.delayed(const Duration(milliseconds: 110));
+    });
+
+    testWidgets('VoiceAssistantApp syncs UI toggles from incoming STATE: without re-sending commands', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final sentPayloads = <String>[];
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(bluetoothChannel, (call) async {
+        switch (call.method) {
+          case 'getPairedDevices':
+            return [
+              {
+                'name': 'HC-06',
+                'address': '00:14:03:05:59:12',
+                'isHcModule': true,
+              },
+            ];
+          case 'getConnectionStatus':
+            return {'connected': false};
+          case 'connect':
+            return {
+              'connected': true,
+              'name': 'HC-06',
+              'address': '00:14:03:05:59:12',
+            };
+          case 'send':
+            final payload = (call.arguments as Map)['payload'] as String;
+            sentPayloads.add(payload);
+            return payload.length;
+          case 'disconnect':
+            return true;
+        }
+        return null;
+      });
+
+      await tester.pumpWidget(const VoiceAssistantApp());
+      await tester.pumpAndSettle();
+
+      // Open Hub Settings -> Hardware Mode -> Bluetooth -> Connect HC-06
+      await tester.tap(find.text('Simulation Mode'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Hardware Mode'));
+      await tester.tap(find.text('Hardware Mode'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Bluetooth HC-05/06'));
+      await tester.tap(find.text('Bluetooth HC-05/06'));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Connect').first);
+      await tester.tap(find.text('Connect').first);
+      await tester.pumpAndSettle();
+
+      expect(sentPayloads, ['STATUS\n']);
+
+      // Close Hub Settings sheet to view the main appliance toggles
+      await tester.ensureVisible(find.byIcon(Icons.close));
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+
+      // Simulate Arduino STATE reply turning on Relay 1, Relay 3, and RGB Green
+      await simulateNativeCallback(
+        'onBluetoothRx',
+        {'line': 'STATE:R1=1,R2=0,R3=1,RGB=GREEN'},
+      );
+      await tester.pumpAndSettle();
+
+      // Verify UI toggles updated to match synced state (ON for R1, R3, RGB green; OFF for R2)
+      expect(find.text('ON'), findsNWidgets(3));
+      expect(find.text('OFF'), findsOneWidget);
+      final onTexts = tester.widgetList<Text>(find.text('ON')).toList();
+      expect(
+        onTexts.any((t) => t.style?.color == const Color(0xFF10B981)),
+        isTrue,
+      );
+      // Confirm no commands were re-sent back to Arduino during UI sync
+      expect(sentPayloads, ['STATUS\n']);
+
+      // Verify subsequent STATE update flips toggles cleanly without sending any command
+      await simulateNativeCallback(
+        'onBluetoothRx',
+        {'line': 'STATE:R1=0,R2=1,R3=0,RGB=OFF'},
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+
+      expect(find.text('ON'), findsOneWidget);
+      expect(find.text('OFF'), findsNWidgets(3));
+      expect(sentPayloads, ['STATUS\n']);
     });
   });
 }
